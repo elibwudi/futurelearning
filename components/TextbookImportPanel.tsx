@@ -1,24 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Github, Loader2, Upload, AlertCircle, CheckCircle2 } from 'lucide-react';
 
-// 教材全书解析：把 PDF 或教材仓库交给服务器后台处理（/api/import/*），
-// 完成后跳转到教材审核页。2026-12-09
+// 教材全书解析：把 PDF 或教材仓库交给服务器后台处理（/api/import/*）。
+// 第一步只生成知识图谱（mode=graph），完成后交回“创建新课程”页供教师修剪，
+// 再由“一键生成全课内容”依据教材生成讲义和题库。2026-12-09
 const TOKEN_KEY = 'cognitive_map_jwt_token';
 
 interface Props {
   title: string;
+  onGraphReady: (courseId: string) => void;
 }
 
 interface Job {
   id: string;
-  status: 'queued' | 'running' | 'done' | 'rejected' | 'failed';
+  status: 'queued' | 'running' | 'graph_ready' | 'done' | 'rejected' | 'failed';
   stage?: string;
   progress?: number;
   message?: string;
   course_id?: string;
 }
 
-async function api(path: string, opts: RequestInit = {}) {
+export async function importApi(path: string, opts: RequestInit = {}) {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers = new Headers(opts.headers || {});
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -29,7 +31,7 @@ async function api(path: string, opts: RequestInit = {}) {
   return d;
 }
 
-const TextbookImportPanel: React.FC<Props> = ({ title }) => {
+const TextbookImportPanel: React.FC<Props> = ({ title, onGraphReady }) => {
   const [source, setSource] = useState<'pdf' | 'repo'>('pdf');
   const [file, setFile] = useState<File | null>(null);
   const [repo, setRepo] = useState('');
@@ -43,8 +45,9 @@ const TextbookImportPanel: React.FC<Props> = ({ title }) => {
 
   const poll = async (id: string) => {
     try {
-      const j: Job = await api(`/import/jobs/${encodeURIComponent(id)}`);
+      const j: Job = await importApi(`/import/jobs/${encodeURIComponent(id)}`);
       setJob(j);
+      if (j.status === 'graph_ready' && j.course_id) { onGraphReady(j.course_id); return; }
       if (j.status === 'done' && j.course_id) {
         timer.current = window.setTimeout(() => { window.location.href = `/review.html?course=${encodeURIComponent(j.course_id!)}`; }, 1500);
         return;
@@ -66,13 +69,14 @@ const TextbookImportPanel: React.FC<Props> = ({ title }) => {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('title', title.trim());
-        d = await api('/import/pdf', { method: 'POST', body: fd });
+        fd.append('mode', 'graph');
+        d = await importApi('/import/pdf', { method: 'POST', body: fd });
       } else {
         if (!repo.trim()) throw new Error('请填写教材仓库地址');
-        d = await api('/import/repo', {
+        d = await importApi('/import/repo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: repo.trim(), title: title.trim() }),
+          body: JSON.stringify({ url: repo.trim(), title: title.trim(), mode: 'graph' }),
         });
       }
       setJob({ id: d.id, status: 'queued', stage: '排队中', progress: 0 });
@@ -89,8 +93,9 @@ const TextbookImportPanel: React.FC<Props> = ({ title }) => {
   return (
     <div className="flex-1 flex flex-col gap-3">
       <p className="text-xs text-slate-600 bg-emerald-50 p-3 rounded border border-emerald-100 leading-relaxed">
-        服务器在后台通读<b>整本教材</b>：识别章节和插图，构建知识图谱，再为每个知识点依据对应的教材原文生成讲义（含插图）和题库，
-        每道题可追溯教材出处。完成后课程处于隐藏状态，自动转到<b>教材审核</b>页，审核后再发布。扫描版（图片型）PDF 无法提取文字，会被拒绝。
+        第一步：服务器通读<b>整本教材</b>，识别章节和插图，构建<b>知识图谱</b>。图谱生成后进入“调整图谱”，您可以按教学对象增删、修改知识点和先修关系；
+        第二步：点右上角<b>“一键生成全课内容”</b>，为每个知识点依据对应的教材原文生成讲义（含插图）和题库，每道题可追溯教材出处，完成后转到教材审核页。
+        扫描版（图片型）PDF 无法提取文字，会被拒绝。
       </p>
       <div className="flex p-1 bg-slate-200 rounded-lg">
         <button
@@ -130,7 +135,7 @@ const TextbookImportPanel: React.FC<Props> = ({ title }) => {
               <div className="flex justify-between mb-1 text-slate-600"><span>{job.stage}</span><span>{job.progress || 0}%</span></div>
               <div className="h-2 bg-slate-100 rounded overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${job.progress || 0}%` }} /></div>
               {job.message && <p className="mt-2 text-slate-500">{job.message}</p>}
-              <p className="mt-2 text-slate-400">一本 150 页左右的教材约需 10–20 分钟，可以离开本页，稍后在“教材导入”页查看进度。</p>
+              <p className="mt-2 text-slate-400">解析教材和构建图谱一般需要 1–5 分钟，请稍候。</p>
             </>
           )}
           {job.status === 'done' && (
@@ -146,7 +151,7 @@ const TextbookImportPanel: React.FC<Props> = ({ title }) => {
       <button onClick={start} disabled={submitting || busy}
         className="w-full py-3 rounded-lg flex items-center justify-center gap-2 font-semibold transition-all shadow-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400">
         {submitting || busy ? <Loader2 size={18} className="animate-spin" /> : <BookOpen size={18} />}
-        {submitting ? ' 正在提交…' : busy ? ' 后台解析中…' : ' 开始全书解析并生成课程'}
+        {submitting ? ' 正在提交…' : busy ? ' 后台解析中…' : ' 解析教材，生成知识图谱'}
       </button>
       <a href="/import.html" className="text-center text-xs text-slate-500 hover:text-emerald-700">查看全部导入记录 →</a>
     </div>

@@ -758,12 +758,12 @@ function startImportWorker(jobId) {
         env: { ...process.env, NODE_PATH: '/opt/fl1202/server/node_modules' } });
     p.unref();
 }
-async function createImportJob(req, kind, source, title) {
+async function createImportJob(req, kind, source, title, mode = 'full', courseId = null, dataDir = null) {
     const active = (await prisma.$queryRaw`SELECT count(*)::int AS n FROM import_job WHERE user_id = ${req.user.id} AND status IN ('queued','running')`)[0].n;
     if (active >= 2) { const e = new Error('您已有 2 个导入任务在进行中，请等它们完成后再提交。'); e.status = 429; throw e; }
     const id = 'imp_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-    await prisma.$executeRaw`INSERT INTO import_job (id, user_id, user_name, kind, source, title, status, stage, progress)
-        VALUES (${id}, ${req.user.id}, ${req.user.name || req.user.username || ''}, ${kind}, ${source}, ${title || ''}, 'queued', '排队中', 0)`;
+    await prisma.$executeRaw`INSERT INTO import_job (id, user_id, user_name, kind, source, title, status, stage, progress, mode, course_id, data_dir)
+        VALUES (${id}, ${req.user.id}, ${req.user.name || req.user.username || ''}, ${kind}, ${source}, ${title || ''}, 'queued', '排队中', 0, ${mode}, ${courseId}, ${dataDir})`;
     return id;
 }
 
@@ -776,7 +776,7 @@ app.post('/api/import/pdf', authenticateToken, (req, res) => {
             const fd = fs.openSync(req.file.path, 'r'); const head = Buffer.alloc(5); fs.readSync(fd, head, 0, 5, 0); fs.closeSync(fd);
             if (head.toString() !== '%PDF-') { fs.unlinkSync(req.file.path); return res.status(400).json({ error: '文件不是有效的 PDF' }); }
             const title = String(req.body.title || '').trim().slice(0, 60);
-            const id = await createImportJob(req, 'pdf', req.file.originalname.slice(0, 200), title);
+            const id = await createImportJob(req, 'pdf', req.file.originalname.slice(0, 200), title, req.body.mode === 'graph' ? 'graph' : 'full');
             const dir = path.join(IMPORT_ROOT, id); fs.mkdirSync(dir, { recursive: true });
             fs.renameSync(req.file.path, path.join(dir, 'source.pdf'));
             startImportWorker(id);
@@ -791,7 +791,36 @@ app.post('/api/import/repo', authenticateToken, async (req, res) => {
     const title = String((req.body || {}).title || '').trim().slice(0, 60);
     if (!/^https:\/\/(github\.com|gitee\.com)\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(url)) return res.status(400).json({ error: '请填写 GitHub 或 Gitee 的公开仓库地址，例如 https://github.com/用户名/仓库名' });
     try {
-        const id = await createImportJob(req, 'repo', url.replace(/\/$/, ''), title);
+        const id = await createImportJob(req, 'repo', url.replace(/\/$/, ''), title, (req.body || {}).mode === 'graph' ? 'graph' : 'full');
+        startImportWorker(id);
+        res.json({ id });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }
+});
+
+// 课程的教材解析数据是否可用（决定“一键生成全课内容”走全书流程还是原流程）
+app.get('/api/import/textbook/:courseId', authenticateToken, async (req, res) => {
+    const { courseId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const src = (await prisma.$queryRaw`SELECT data_dir FROM import_job WHERE course_id = ${courseId} AND data_dir IS NOT NULL ORDER BY created_at DESC LIMIT 1`)[0];
+        const legacy = !!(await cacheGet(courseId, '__course__', 'textbook_map'));
+        const job = (await prisma.$queryRaw`SELECT id, kind, status, stage, progress, message FROM import_job WHERE course_id = ${courseId} ORDER BY created_at DESC LIMIT 1`)[0] || null;
+        res.json({ available: !!(src && fs.existsSync(path.join(src.data_dir, 'sections.json'))), legacy, job });
+    } catch (e) { console.error('import textbook', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+// 按当前（教师修剪后的）图谱，依据教材生成全课内容。scope: missing（默认，只补缺）| all（全部重新生成）
+app.post('/api/import/generate/:courseId', authenticateToken, async (req, res) => {
+    const { courseId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const src = (await prisma.$queryRaw`SELECT data_dir FROM import_job WHERE course_id = ${courseId} AND data_dir IS NOT NULL ORDER BY created_at DESC LIMIT 1`)[0];
+        if (!src || !fs.existsSync(path.join(src.data_dir, 'sections.json'))) return res.status(404).json({ error: '这门课没有教材解析数据，无法按教材生成内容。' });
+        const running = (await prisma.$queryRaw`SELECT count(*)::int AS n FROM import_job WHERE course_id = ${courseId} AND kind = 'gen' AND status IN ('queued','running')`)[0].n;
+        if (running) return res.status(409).json({ error: '这门课已有生成任务在进行中。' });
+        const c = await prisma.course.findUnique({ where: { id: courseId }, select: { title: true } });
+        const scope = (req.body || {}).scope === 'all' ? 'all' : 'missing';
+        const id = await createImportJob(req, 'gen', scope, c ? c.title : '', 'full', courseId, src.data_dir);
         startImportWorker(id);
         res.json({ id });
     } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }

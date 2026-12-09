@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { generateLessonContent, generateQuizSession } from '../services/geminiService';
 import { extractTextFromPdf } from '../services/pdfService';
-import { saveCourse } from '../services/storageService';
+import { saveCourse, getCourseById } from '../services/storageService';
 import ForceGraph from './ForceGraph';
-import TextbookImportPanel from './TextbookImportPanel';
+import TextbookImportPanel, { importApi } from './TextbookImportPanel';
 import { KnowledgeGraphData, Course, GraphNode, GraphEdge, User } from '../types';
 import {
   Bot,
@@ -61,6 +61,11 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
     total: 0,
     currentNode: '',
   });
+  // 教材全书解析：导入后得到的课程 id、该课程是否有教材解析数据、后台生成任务进度
+  const [importedCourseId, setImportedCourseId] = useState<string | null>(null);
+  const [textbook, setTextbook] = useState<{ available: boolean; legacy: boolean } | null>(null);
+  const [serverJob, setServerJob] = useState<{ stage?: string; progress?: number; message?: string } | null>(null);
+  const courseIdNow = importedCourseId || initialCourse?.id || null;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nodeRefs = useRef<{
     [key: string]: HTMLDivElement | null;
@@ -68,6 +73,9 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
 
   useEffect(() => {
     if (!initialCourse) return;
+    importApi(`/import/textbook/${encodeURIComponent(initialCourse.id)}`)
+      .then((d) => setTextbook({ available: !!d.available, legacy: !!d.legacy }))
+      .catch(() => setTextbook(null));
     setTitle(initialCourse.title);
     setDescription(initialCourse.description);
     setInputText(initialCourse.rawText || '');
@@ -126,6 +134,68 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // 第一步完成：把服务器生成的图谱载入编辑区，供教师修剪
+  const handleGraphReady = async (courseId: string) => {
+    try {
+      const c = await getCourseById(courseId, currentUser.id, currentUser.role);
+      setImportedCourseId(courseId);
+      setTextbook({ available: true, legacy: true });
+      if (!title) setTitle(c.title);
+      setDescription(c.description || '');
+      setInputText(c.rawText || '');
+      setGraphData(c.graphData);
+      setActiveTab('EDITOR');
+      alert(`知识图谱已生成：${c.graphData.nodes.length} 个知识点。\n\n请根据教学对象增删、修改知识点和先修关系，然后点右上角“一键生成全课内容”。\n课程目前处于隐藏状态，学生看不到。`);
+    } catch (e: any) {
+      alert('读取生成的图谱失败：' + (e.message || '未知错误'));
+    }
+  };
+
+  // 第二步：按当前图谱，由服务器依据教材生成全课内容
+  const handleTextbookGenerate = async () => {
+    const id = courseIdNow;
+    if (!id) return;
+    if (!window.confirm(`将依据教材为当前图谱的 ${graphData.nodes.length} 个知识点生成讲义和题库（已有内容的知识点会保留，不覆盖）。\n\n先保存当前图谱，然后在服务器后台生成，约需 10–20 分钟。确认开始吗？`)) return;
+    try {
+      setServerJob({ stage: '保存图谱', progress: 0 });
+      const draft: Course = {
+        id,
+        title,
+        description: description || '无描述',
+        rawText: inputText,
+        graphData,
+        createdAt: initialCourse ? initialCourse.createdAt : Date.now(),
+        status: initialCourse?.status || 'hidden',
+      };
+      await saveCourse(draft, currentUser.id, currentUser.role);
+      const { id: jobId } = await importApi(`/import/generate/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'missing' }),
+      });
+      const poll = async () => {
+        try {
+          const j = await importApi(`/import/jobs/${encodeURIComponent(jobId)}`);
+          setServerJob({ stage: j.stage, progress: j.progress, message: j.message });
+          if (j.status === 'done') {
+            setTimeout(() => { window.location.href = `/review.html?course=${encodeURIComponent(id)}`; }, 1500);
+            return;
+          }
+          if (j.status === 'failed' || j.status === 'rejected') {
+            alert('生成失败：' + (j.message || '未知错误'));
+            setServerJob(null);
+            return;
+          }
+        } catch (e) { /* 网络抖动时继续轮询 */ }
+        setTimeout(poll, 3000);
+      };
+      poll();
+    } catch (e: any) {
+      alert('提交失败：' + (e.message || '未知错误'));
+      setServerJob(null);
+    }
+  };
+
   const handleSaveCourse = async (markAsReady: boolean = false) => {
     if (!graphData.nodes.length || !title) return;
     if (!inputText.trim()) {
@@ -133,9 +203,10 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
       return;
     }
     setSaving(true);
-    const id = initialCourse ? initialCourse.id : 'c' + Date.now();
+    const id = courseIdNow || 'c' + Date.now();
     const createdAt = initialCourse ? initialCourse.createdAt : Date.now();
-    const currentStatus = markAsReady ? 'ready' : initialCourse?.status || 'draft';
+    // 教材导入的新课程在审核前保持隐藏
+    const currentStatus = markAsReady ? 'ready' : initialCourse?.status || (importedCourseId ? 'hidden' : 'draft');
     const newCourse: Course = {
       id,
       title,
@@ -157,6 +228,11 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
   };
 
   const handleOneClickInit = async () => {
+    if (textbook?.available) return handleTextbookGenerate();
+    if (textbook?.legacy) {
+      alert('这门课的讲义和题库已由早期的教材批量流程依据教材生成。\n如需为新增的知识点补充内容，请联系管理员处理，以免覆盖依据教材生成的内容。');
+      return;
+    }
     if (!inputText.trim()) {
       alert('无法初始化：缺少教材原文内容。');
       return;
@@ -339,6 +415,27 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
 
   return (
     <div className="h-screen flex flex-col bg-white relative">
+      {serverJob && (
+        <div className="fixed inset-0 bg-white/90 backdrop-blur z-50 flex items-center justify-center p-8">
+          <div className="w-full max-w-lg text-center">
+            <div className="mx-auto mb-6 w-20 h-20 relative">
+              <div className="absolute inset-0 rounded-full border-4 border-slate-100" />
+              <div className="absolute inset-0 rounded-full border-4 border-emerald-500 border-t-transparent animate-spin" />
+              <Bot size={32} className="absolute inset-0 m-auto text-emerald-600" />
+            </div>
+            <h3 className="text-2xl font-bold text-slate-800 mb-2">正在依据教材生成全课内容</h3>
+            <p className="text-slate-500 mb-6">服务器正在为每个知识点检索对应的教材原文，生成讲义（含插图）和题库。完成后自动转到教材审核页。</p>
+            <div className="bg-slate-100 rounded-full h-4 overflow-hidden mb-2">
+              <div className="bg-emerald-500 h-full transition-all duration-500" style={{ width: `${serverJob.progress || 0}%` }} />
+            </div>
+            <div className="flex justify-between text-sm font-medium">
+              <span className="text-emerald-600 truncate max-w-[320px]">{serverJob.message || serverJob.stage}</span>
+              <span className="text-slate-400">{serverJob.progress || 0}%</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-6">可以关闭此页面，生成会在后台继续；稍后到“教材审核”页查看结果。</p>
+          </div>
+        </div>
+      )}
       {isBatchProcessing && (
         <div className="fixed inset-0 bg-white/90 backdrop-blur z-50 flex items-center justify-center p-8 cursor-wait">
           <div className="w-full max-w-lg text-center">
@@ -401,9 +498,9 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
           {activeTab === 'EDITOR' && graphData.nodes.length > 0 && (
             <button
               onClick={handleOneClickInit}
-              disabled={saving || isBatchProcessing}
+              disabled={saving || isBatchProcessing || !!serverJob}
               className="bg-emerald-50 text-emerald-600 border border-emerald-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-100 hover:border-emerald-300 shadow-sm transition-all mr-2"
-              title="自动生成所有节点的讲义和题库"
+              title={textbook?.available ? '依据教材为当前图谱的每个知识点生成讲义和题库' : '自动生成所有节点的讲义和题库'}
             >
               <Zap size={16} />
               一键生成全课内容
@@ -509,7 +606,7 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                   </button>
                 </div>
                 {genMode === 'TEXTBOOK' ? (
-                  <TextbookImportPanel title={title} />
+                  <TextbookImportPanel title={title} onGraphReady={handleGraphReady} />
                 ) : (
                   <div className="flex-1 flex flex-col gap-3">
                     <div className="flex justify-between items-center">

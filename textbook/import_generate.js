@@ -102,10 +102,45 @@ ${secList}`, `你是资深的课程架构师，熟悉《${COURSE}》课程教学
     await db.end(); return;
   }
 
+  // ---------- map：教师修剪图谱后，为没有对应教材小节的知识点（新增或改名）补对应关系 ----------
+  if (mode === 'map') {
+    const course = (await db.query('SELECT "graphData" FROM courses WHERE id=$1', [newId])).rows[0];
+    const graph = typeof course.graphData === 'string' ? JSON.parse(course.graphData) : course.graphData;
+    const mapRow = (await db.query(`SELECT data FROM content_cache WHERE "courseId"=$1 AND "nodeId"='__course__' AND type='textbook_map'`, [newId])).rows[0];
+    const map = mapRow ? JSON.parse(mapRow.data) : {};
+    const need = graph.nodes.filter(n => !map[n.id] || !(map[n.id].sections || []).length);
+    if (need.length) {
+      const secList = sections.map(x => `${x.code} ${x.title}`).join('\n');
+      const out = await llm(`下面是教材《${BOOK.title}》的小节目录，以及课程知识图谱中尚未对应教材的知识点。请为每个知识点选出教材中讲解它的 1–3 个最相关小节编号（只能用目录里的编号）。
+只输出 JSON：{"map":{"知识点id":["小节编号"]}}
+
+【小节目录】
+${secList}
+
+【知识点】
+${need.map(n => `${n.id}: ${n.label}——${(n.description || '').slice(0, 80)}`).join('\n')}`, '你是严谨的课程设计专家，只输出 JSON。', true, 3, 16000);
+      const m = parseJson(out).map || {};
+      for (const n of need) {
+        const codes = (m[n.id] || []).filter(c => secBy[c]);
+        map[n.id] = { sections: codes.map(c => Object.assign({ code: c, title: secBy[c].title, chapter: secBy[c].chapter, url: secBy[c].url }, PDF ? { from: secBy[c].from, to: secBy[c].to } : {})) };
+      }
+      await db.query(`INSERT INTO content_cache ("courseId","nodeId",type,data,"createdAt") VALUES ($1,'__course__','textbook_map',$2,now())
+                      ON CONFLICT ("courseId","nodeId",type) DO UPDATE SET data=EXCLUDED.data`, [newId, JSON.stringify(map)]);
+    }
+    LOG('map', 'mapped', need.length, 'new nodes:', need.map(n => n.label).join('、') || '无');
+    await db.end(); return;
+  }
+
   // ---------- gen ----------
   const course = (await db.query('SELECT "graphData" FROM courses WHERE id=$1', [newId])).rows[0];
   const map = JSON.parse((await db.query(`SELECT data FROM content_cache WHERE "courseId"=$1 AND "nodeId"='__course__' AND type='textbook_map'`, [newId])).rows[0].data);
-  const todo = course.graphData.nodes.filter(n => !onlyNodes.length || onlyNodes.includes(n.id));
+  let todo = (typeof course.graphData === 'string' ? JSON.parse(course.graphData) : course.graphData).nodes.filter(n => !onlyNodes.length || onlyNodes.includes(n.id));
+  if (process.env.ONLY_MISSING === '1') {   // 只为还没有讲义或题库的知识点生成，不覆盖已有内容（含教师修改过的）
+    const have = (await db.query(`SELECT "nodeId", count(*)::int c FROM content_cache WHERE "courseId"=$1 AND type IN ('lesson','quiz_pool') GROUP BY 1`, [newId])).rows;
+    const full = new Set(have.filter(r => r.c >= 2).map(r => r.nodeId));
+    todo = todo.filter(n => !full.has(n.id));
+  }
+  LOG('gen', 'todo', todo.length);
   const report = []; let cursor = 0;
   const worker = async () => { while (cursor < todo.length) { const n = todo[cursor++];
     try { report.push(await genNode(db, n, map[n.id] || { sections: [] })); } catch (e) { LOG('FAIL', n.id, n.label, e.message); report.push({ id: n.id, label: n.label, error: e.message }); } } };
