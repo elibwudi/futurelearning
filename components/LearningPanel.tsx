@@ -166,11 +166,21 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
     }
   };
 
+  // 只在对话真正进行时滚到对话末尾；进入知识点时只有 AI 导师的一条问候语，
+  // 此时不滚动，保证页面停在讲义开头（2026-12-09 修正：原来一进入就跳到页面末尾）
   useEffect(() => {
+    if (chatHistory.length <= 1) return;
     chatEndRef.current?.scrollIntoView({
       behavior: 'smooth',
+      block: 'nearest',
     });
   }, [chatHistory]);
+
+  // 切换知识点时，内容区回到顶部
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [node.id]);
 
   const resetQuizState = () => {
     setQuizQuestions([]);
@@ -688,7 +698,7 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
           {' 测验'}
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto p-6 bg-white">
+      <div ref={contentRef} className="flex-1 overflow-y-auto p-6 bg-white">
         {error ? (
           <div className="h-full flex flex-col items-center justify-center text-red-500 p-4 text-center">
             <AlertTriangle size={32} className="mb-2 opacity-50" />
