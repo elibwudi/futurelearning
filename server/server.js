@@ -293,8 +293,16 @@ app.post('/api/auth/signup', (req, res) => {
     }).then(async () => {
         // 2. Migrate Data if tempId is provided
         if (tempId) {
-            console.log(`Migrating data from ${tempId} to ${newId}`);
-            try { await prisma.progress.updateMany({ where: { userId: tempId }, data: { userId: newId } }); } catch (err) { console.error("Migration Error:", err); }
+            // Security (2026-12-08): only migrate from an anonymous identity, never from a real account
+            try {
+                const tempUser = await prisma.user.findUnique({ where: { id: tempId }, select: { isAnonymous: true } });
+                if (tempUser && tempUser.isAnonymous) {
+                    console.log(`Migrating data from ${tempId} to ${newId}`);
+                    await prisma.progress.updateMany({ where: { userId: tempId }, data: { userId: newId } });
+                } else {
+                    console.warn(`[Security] Refused signup migration from non-anonymous id ${tempId}`);
+                }
+            } catch (err) { console.error("Migration Error:", err); }
         }
         const user = { id: newId, username, name: name || username, role: 'student', isAnonymous: false };
         const token = jwt.sign(user, SECRET_KEY, { expiresIn: '24h' });
@@ -326,13 +334,20 @@ app.post('/api/auth/login', (req, res) => {
 
 // 3. Sync/Merge (Optional: Manual sync command)
 // Not strictly needed if we migrate on signup, but good for "I logged in, now move my stuff"
-app.post('/api/auth/sync', (req, res) => {
+app.post('/api/auth/sync', authenticateToken, async (req, res) => {
+    // Security (2026-12-08): login required; can only move an anonymous identity's records into your own account
     const { fromId, toId } = req.body;
     if (!fromId || !toId) return res.status(400).json({ error: "Ids required" });
-
-    prisma.progress.updateMany({ where: { userId: fromId }, data: { userId: toId } })
-        .then(result => res.json({ message: `Migrated ${result.count} records` }))
-        .catch(err => res.status(500).json({ error: err.message }));
+    if (toId !== req.user.id) return res.status(403).json({ error: "只能迁移到当前登录账户" });
+    try {
+        const fromUser = await prisma.user.findUnique({ where: { id: fromId }, select: { isAnonymous: true } });
+        if (!fromUser || !fromUser.isAnonymous) return res.status(403).json({ error: "只能迁移匿名身份的学习记录" });
+        const result = await prisma.progress.updateMany({ where: { userId: fromId }, data: { userId: toId } });
+        res.json({ message: `Migrated ${result.count} records` });
+    } catch (err) {
+        console.error("Sync Error:", err.message);
+        res.status(500).json({ error: "迁移失败" });
+    }
 });
 
 
@@ -518,25 +533,36 @@ app.get('/api/classes/:id/students', authenticateToken, (req, res) => {
 });
 
 
+// Security (2026-12-08): API keys never leave the server; the browser only sees whether a key is configured.
+const SETTINGS_KEY_FIELDS = ['deepseekApiKey', 'zhipuApiKey', 'openaiApiKey', 'qwenApiKey', 'geminiApiKey'];
+const SETTINGS_KEY_MASK = '********';
 app.get('/api/settings', (req, res) => {
     prisma.settings.findUnique({ where: { id: 1 } })
-        .then(row => res.json(row))
-        .catch(err => res.status(500).json({ error: err.message }));
+        .then(row => {
+            if (!row) return res.json(row);
+            const safe = { ...row };
+            SETTINGS_KEY_FIELDS.forEach(k => { safe[k] = row[k] ? SETTINGS_KEY_MASK : ''; });
+            res.json(safe);
+        })
+        .catch(err => { console.error("Settings read error:", err.message); res.status(500).json({ error: "读取设置失败" }); });
 });
 
 app.post('/api/settings', authenticateToken, (req, res) => {
     if (req.user.role !== 'admin') return res.sendStatus(403);
 
     const { provider, deepseekApiKey, deepseekModel, zhipuApiKey, zhipuModel, openaiBaseUrl, openaiApiKey, openaiModel, qwenApiKey, qwenModel, geminiApiKey, geminiModel } = req.body;
+    const data = { provider, deepseekApiKey, deepseekModel, zhipuApiKey, zhipuModel, openaiBaseUrl, openaiApiKey, openaiModel, qwenApiKey, qwenModel, geminiApiKey, geminiModel };
+    // Masked value means "unchanged": keep the stored key
+    SETTINGS_KEY_FIELDS.forEach(k => { if (data[k] === SETTINGS_KEY_MASK || data[k] === undefined) delete data[k]; });
     prisma.settings.upsert({
         where: { id: 1 },
-        update: { provider, deepseekApiKey, deepseekModel, zhipuApiKey, zhipuModel, openaiBaseUrl, openaiApiKey, openaiModel, qwenApiKey, qwenModel, geminiApiKey, geminiModel },
-        create: { id: 1, provider, deepseekApiKey, deepseekModel, zhipuApiKey, zhipuModel, openaiBaseUrl, openaiApiKey, openaiModel, qwenApiKey, qwenModel, geminiApiKey, geminiModel }
+        update: data,
+        create: { id: 1, ...data }
     }).then(() => res.json({ message: "Settings updated" }))
       .catch(err => res.status(500).json({ error: err.message }));
 });
 
-app.post('/api/ai/chat', async (req, res) => {
+app.post('/api/ai/chat', authenticateToken, async (req, res) => { // Security (2026-12-08): login required
     try {
         req.setTimeout(300000);
         const result = await proxyAIRequest(req.body);
@@ -548,10 +574,33 @@ app.post('/api/ai/chat', async (req, res) => {
 });
 
 // --- Content Cache Routes ---
+// --- Textbook source helpers (2026-12-08): 题目出处页只给教师/管理员看 ---
+const SOURCE_FIELDS = ['sourcePage', 'sourceQuote', 'pageInRange', 'sourceSection', 'sourceTitle'];
+function optionalUser(req) {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!token) return null;
+    try { return jwt.verify(token, SECRET_KEY); } catch (e) { return null; }
+}
+const isStaff = u => !!u && (u.role === 'teacher' || u.role === 'admin');
+function stripQuizSources(data) {
+    try {
+        const arr = JSON.parse(data);
+        if (!Array.isArray(arr)) return data;
+        return JSON.stringify(arr.map(q => { const c = { ...q }; SOURCE_FIELDS.forEach(f => delete c[f]); return c; }));
+    } catch (e) { return data; }
+}
+
 app.get('/api/cache/:courseId/:nodeId/:type', (req, res) => {
     const { courseId, nodeId, type } = req.params;
+    const user = optionalUser(req);
+    if ((type === 'textbook_map' || type === 'textbook_meta') && !isStaff(user)) return res.json({ found: false });
     prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } })
-        .then(row => res.json(row ? { found: true, data: row.data } : { found: false }))
+        .then(row => {
+            if (!row) return res.json({ found: false });
+            const data = (type === 'quiz_pool' && !isStaff(user)) ? stripQuizSources(row.data) : row.data;
+            res.json({ found: true, data });
+        })
         .catch(err => res.status(400).json({ error: err.message }));
 });
 
@@ -588,13 +637,183 @@ app.post('/api/cache', authenticateToken, (req, res) => {
                 allowedSchemesByTag: { img: ['http', 'https', 'data'], video: ['http', 'https'], audio: ['http', 'https'], source: ['http', 'https'] }
               })
             : data;
+        mergeQuizSources(type, courseId, nodeId, safeData).then(finalData =>
         prisma.contentCache.upsert({
             where: { courseId_nodeId_type: { courseId, nodeId, type } },
-            update: { data: safeData },
-            create: { courseId, nodeId, type, data: safeData, createdAt: new Date() }
-        }).then(() => res.json({ message: "Cache saved" }))
+            update: { data: finalData },
+            create: { courseId, nodeId, type, data: finalData, createdAt: new Date() }
+        })).then(() => res.json({ message: "Cache saved" }))
           .catch(err => res.status(400).json({ error: err.message }));
     }
+});
+
+// 题库被教师在主界面编辑后，保留原题的教材出处字段（主界面不显示也不回传这些字段）
+async function mergeQuizSources(type, courseId, nodeId, data) {
+    if (type !== 'quiz_pool' || typeof data !== 'string') return data;
+    try {
+        const incoming = JSON.parse(data);
+        if (!Array.isArray(incoming)) return data;
+        const old = await prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } });
+        if (!old) return data;
+        const prev = JSON.parse(old.data);
+        if (!Array.isArray(prev)) return data;
+        const byId = new Map(prev.map(q => [q.id, q]));
+        return JSON.stringify(incoming.map(q => {
+            const p = byId.get(q.id);
+            if (!p) return q;
+            const c = { ...q };
+            SOURCE_FIELDS.forEach(f => { if (c[f] === undefined && p[f] !== undefined) c[f] = p[f]; });
+            return c;
+        }));
+    } catch (e) { return data; }
+}
+
+// ==================== 教材审核 Routes (2026-12-08) ====================
+async function canReviewCourse(user, courseId) {
+    if (!isStaff(user)) return false;
+    if (user.role === 'admin') return true;
+    const c = await prisma.course.findUnique({ where: { id: courseId }, select: { authorId: true } });
+    if (!c) return false;
+    if (c.authorId === user.id) return true;
+    const p = await prisma.coursePermission.findFirst({ where: { courseId, userId: user.id } });
+    return !!p;
+}
+const cacheGet = (courseId, nodeId, type) => prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } }).then(r => r ? r.data : null);
+
+app.get('/api/review/courses', authenticateToken, async (req, res) => {
+    try {
+        if (!isStaff(req.user)) return res.sendStatus(403);
+        const maps = await prisma.contentCache.findMany({ where: { nodeId: '__course__', type: 'textbook_map' }, select: { courseId: true } });
+        const out = [];
+        for (const m of maps) {
+            if (!(await canReviewCourse(req.user, m.courseId))) continue;
+            const c = await prisma.course.findUnique({ where: { id: m.courseId }, select: { id: true, title: true, status: true } });
+            if (c) out.push(c);
+        }
+        res.json(out);
+    } catch (e) { console.error('review courses', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+app.get('/api/review/:courseId', authenticateToken, async (req, res) => {
+    const { courseId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const course = await prisma.course.findUnique({ where: { id: courseId }, select: { id: true, title: true, status: true, graphData: true } });
+        if (!course) return res.status(404).json({ error: '课程不存在' });
+        const map = JSON.parse((await cacheGet(courseId, '__course__', 'textbook_map')) || '{}');
+        const meta = JSON.parse((await cacheGet(courseId, '__course__', 'textbook_meta')) || '{}');
+        const rows = await prisma.contentCache.findMany({ where: { courseId, type: { in: ['lesson', 'quiz_pool'] } }, select: { nodeId: true, type: true, data: true } });
+        const reviews = await prisma.$queryRaw`SELECT DISTINCT ON (node_id) node_id, decision, reviewer_name, created_at FROM content_review WHERE course_id = ${courseId} ORDER BY node_id, created_at DESC`;
+        const revMap = new Map(reviews.map(r => [r.node_id, r]));
+        const graph = typeof course.graphData === 'string' ? JSON.parse(course.graphData) : course.graphData;
+        const nodes = (graph.nodes || []).map(n => {
+            const q = rows.find(r => r.nodeId === n.id && r.type === 'quiz_pool');
+            let quizCount = 0; try { quizCount = q ? JSON.parse(q.data).length : 0; } catch (e) {}
+            return { id: n.id, label: n.label, sections: (map[n.id] || {}).sections || [],
+                     hasLesson: rows.some(r => r.nodeId === n.id && r.type === 'lesson'), quizCount, review: revMap.get(n.id) || null };
+        });
+        res.json({ course: { id: course.id, title: course.title, status: course.status }, meta: { pageBase: meta.pageBase || null }, nodes });
+    } catch (e) { console.error('review course', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+app.get('/api/review/:courseId/:nodeId', authenticateToken, async (req, res) => {
+    const { courseId, nodeId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const map = JSON.parse((await cacheGet(courseId, '__course__', 'textbook_map')) || '{}');
+        const meta = JSON.parse((await cacheGet(courseId, '__course__', 'textbook_meta')) || '{}');
+        const lesson = await cacheGet(courseId, nodeId, 'lesson');
+        let quiz = []; try { quiz = JSON.parse((await cacheGet(courseId, nodeId, 'quiz_pool')) || '[]'); } catch (e) {}
+        const history = await prisma.$queryRaw`SELECT decision, comment, flagged, reviewer_name, created_at FROM content_review WHERE course_id = ${courseId} AND node_id = ${nodeId} ORDER BY created_at DESC LIMIT 20`;
+        res.json({ map: map[nodeId] || null, meta, lesson, quiz, history });
+    } catch (e) { console.error('review node', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+app.post('/api/review/:courseId/:nodeId', authenticateToken, async (req, res) => {
+    const { courseId, nodeId } = req.params;
+    const { decision, comment, flagged } = req.body || {};
+    if (!['approved', 'needs_revision'].includes(decision)) return res.status(400).json({ error: '无效的审核结论' });
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const flaggedStr = Array.isArray(flagged) ? flagged.slice(0, 20).map(String).join(',') : '';
+        await prisma.$executeRaw`INSERT INTO content_review (course_id, node_id, decision, comment, flagged, reviewer_id, reviewer_name)
+            VALUES (${courseId}, ${nodeId}, ${decision}, ${String(comment || '').slice(0, 2000)}, ${flaggedStr}, ${req.user.id}, ${req.user.name || req.user.username || ''})`;
+        res.json({ message: '审核记录已保存' });
+    } catch (e) { console.error('review save', e.message); res.status(500).json({ error: '保存失败' }); }
+});
+
+// ==================== 教材导入 Routes (2026-12-09) ====================
+const IMPORT_ROOT = '/opt/fl1202/textbook/imports';
+const importUpload = multer({
+    storage: multer.diskStorage({
+        destination: (req, file, cb) => { const d = path.join(IMPORT_ROOT, '_uploads'); fs.mkdirSync(d, { recursive: true }); cb(null, d); },
+        filename: (req, file, cb) => cb(null, 'up-' + Date.now() + '-' + Math.round(Math.random() * 1e9) + '.pdf')
+    }),
+    limits: { fileSize: 500 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => /\.pdf$/i.test(file.originalname) ? cb(null, true) : cb(new Error('只支持 PDF 文件'))
+});
+function startImportWorker(jobId) {
+    const { spawn } = require('child_process');
+    const p = spawn('node', ['/opt/fl1202/textbook/import_worker.js', jobId], { detached: true, stdio: 'ignore', cwd: '/opt/fl1202/server',
+        env: { ...process.env, NODE_PATH: '/opt/fl1202/server/node_modules' } });
+    p.unref();
+}
+async function createImportJob(req, kind, source, title) {
+    const active = (await prisma.$queryRaw`SELECT count(*)::int AS n FROM import_job WHERE user_id = ${req.user.id} AND status IN ('queued','running')`)[0].n;
+    if (active >= 2) { const e = new Error('您已有 2 个导入任务在进行中，请等它们完成后再提交。'); e.status = 429; throw e; }
+    const id = 'imp_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    await prisma.$executeRaw`INSERT INTO import_job (id, user_id, user_name, kind, source, title, status, stage, progress)
+        VALUES (${id}, ${req.user.id}, ${req.user.name || req.user.username || ''}, ${kind}, ${source}, ${title || ''}, 'queued', '排队中', 0)`;
+    return id;
+}
+
+app.post('/api/import/pdf', authenticateToken, (req, res) => {
+    if (!isStaff(req.user)) return res.sendStatus(403);
+    importUpload.single('file')(req, res, async (err) => {
+        if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'PDF 不能超过 500MB' : err.message });
+        if (!req.file) return res.status(400).json({ error: '请选择 PDF 文件' });
+        try {
+            const fd = fs.openSync(req.file.path, 'r'); const head = Buffer.alloc(5); fs.readSync(fd, head, 0, 5, 0); fs.closeSync(fd);
+            if (head.toString() !== '%PDF-') { fs.unlinkSync(req.file.path); return res.status(400).json({ error: '文件不是有效的 PDF' }); }
+            const title = String(req.body.title || '').trim().slice(0, 60);
+            const id = await createImportJob(req, 'pdf', req.file.originalname.slice(0, 200), title);
+            const dir = path.join(IMPORT_ROOT, id); fs.mkdirSync(dir, { recursive: true });
+            fs.renameSync(req.file.path, path.join(dir, 'source.pdf'));
+            startImportWorker(id);
+            res.json({ id });
+        } catch (e) { try { fs.unlinkSync(req.file.path); } catch (x) {} res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }
+    });
+});
+
+app.post('/api/import/repo', authenticateToken, async (req, res) => {
+    if (!isStaff(req.user)) return res.sendStatus(403);
+    const url = String((req.body || {}).url || '').trim();
+    const title = String((req.body || {}).title || '').trim().slice(0, 60);
+    if (!/^https:\/\/(github\.com|gitee\.com)\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(url)) return res.status(400).json({ error: '请填写 GitHub 或 Gitee 的公开仓库地址，例如 https://github.com/用户名/仓库名' });
+    try {
+        const id = await createImportJob(req, 'repo', url.replace(/\/$/, ''), title);
+        startImportWorker(id);
+        res.json({ id });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }
+});
+
+app.get('/api/import/jobs', authenticateToken, async (req, res) => {
+    if (!isStaff(req.user)) return res.sendStatus(403);
+    try {
+        const rows = req.user.role === 'admin'
+            ? await prisma.$queryRaw`SELECT id, user_name, kind, source, title, status, stage, progress, message, course_id, created_at, updated_at FROM import_job ORDER BY created_at DESC LIMIT 30`
+            : await prisma.$queryRaw`SELECT id, user_name, kind, source, title, status, stage, progress, message, course_id, created_at, updated_at FROM import_job WHERE user_id = ${req.user.id} ORDER BY created_at DESC LIMIT 30`;
+        res.json(rows);
+    } catch (e) { console.error('import jobs', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+app.get('/api/import/jobs/:id', authenticateToken, async (req, res) => {
+    if (!isStaff(req.user)) return res.sendStatus(403);
+    try {
+        const r = (await prisma.$queryRaw`SELECT id, user_id, user_name, kind, source, title, status, stage, progress, message, course_id, created_at, updated_at FROM import_job WHERE id = ${req.params.id}`)[0];
+        if (!r || (req.user.role !== 'admin' && r.user_id !== req.user.id)) return res.sendStatus(404);
+        delete r.user_id; res.json(r);
+    } catch (e) { res.status(500).json({ error: '读取失败' }); }
 });
 
 // --- Course Permissions Routes (Multi-Teacher Support) ---
