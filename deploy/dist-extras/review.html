@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>教材审核 - 认知图谱学习平台</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f1f5f9; color: #1e293b; }
+  .container { max-width: 1400px; margin: 0 auto; padding: 20px 16px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #64748b; font-size: 13px; margin-bottom: 16px; }
+  .layout { display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 16px; }
+  .card h2 { font-size: 15px; margin-bottom: 12px; }
+  select { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 10px; font-size: 13px; width: 100%; margin-bottom: 10px; }
+  .node { padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; border: 1px solid transparent; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
+  .node:hover { background: #f8fafc; }
+  .node.active { background: #eff6ff; border-color: #bfdbfe; }
+  .node small { color: #94a3b8; }
+  .st { font-size: 11px; padding: 1px 7px; border-radius: 9px; white-space: nowrap; align-self: center; }
+  .st-none { background: #f1f5f9; color: #64748b; }
+  .st-approved { background: #dcfce7; color: #15803d; }
+  .st-needs_revision { background: #fef3c7; color: #b45309; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tab { border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  .tab.on { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .src { font-size: 12px; color: #475569; background: #f8fafc; border-left: 3px solid #93c5fd; padding: 6px 10px; margin-bottom: 12px; }
+  .lesson { line-height: 1.8; font-size: 14px; }
+  .lesson h3 { font-size: 16px; margin: 16px 0 6px; color: #1e40af; }
+  .lesson p { margin: 6px 0; }
+  .lesson img { max-width: 100%; border: 1px solid #e2e8f0; border-radius: 6px; }
+  .q { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .q.flag { border-color: #f59e0b; background: #fffbeb; }
+  .q-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #64748b; margin-bottom: 6px; }
+  .q-title { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .opt { font-size: 13px; padding: 3px 0 3px 4px; }
+  .opt.ok { color: #15803d; font-weight: 600; }
+  .exp { font-size: 12px; color: #475569; margin-top: 6px; }
+  .page-tag { display: inline-block; background: #dbeafe; color: #1d4ed8; border-radius: 9px; padding: 1px 8px; font-size: 12px; cursor: pointer; }
+  .page-tag.warn { background: #fee2e2; color: #b91c1c; }
+  .quote { font-size: 12px; color: #334155; background: #f1f5f9; padding: 4px 8px; border-radius: 4px; margin-top: 6px; }
+  .btn { border: none; border-radius: 6px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .btn-ok { background: #16a34a; color: #fff; } .btn-warn { background: #f59e0b; color: #fff; }
+  textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; font-size: 13px; min-height: 60px; margin: 8px 0; }
+  .hist { font-size: 12px; color: #475569; border-top: 1px dashed #e2e8f0; padding-top: 8px; margin-top: 8px; }
+  #pagePanel { position: fixed; right: 16px; top: 16px; bottom: 16px; width: min(520px, 92vw); background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,.2); border-radius: 10px; padding: 12px; display: none; overflow: auto; z-index: 50; }
+  #pagePanel img { width: 100%; border: 1px solid #e2e8f0; margin-bottom: 8px; }
+  .empty { color: #94a3b8; text-align: center; padding: 24px 0; font-size: 13px; }
+  #gate { max-width: 420px; margin: 80px auto; text-align: center; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #1e293b; color: #fff; padding: 8px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .3s; z-index: 99; }
+  .legend { font-size: 12px; color: #64748b; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<div id="gate" class="card" style="display:none">
+  <h2>教材审核</h2>
+  <p id="gateMsg" style="color:#64748b;font-size:14px;margin:12px 0 18px"></p>
+  <a href="/" style="color:#2563eb;font-size:14px">← 返回主站登录</a>
+</div>
+<div id="app" class="container" style="display:none">
+  <h1>教材审核</h1>
+  <p class="sub">核对 AI 生成的讲义和题目是否忠实于教材。题目的"出自教材第几页"只在本页显示，学生端不显示。当前审核人：<span id="who"></span> · <a href="/import.html" style="color:#2563eb">教材导入</a> · <a href="/" style="color:#2563eb">返回主站</a></p>
+  <div class="layout">
+    <div class="card">
+      <select id="courseSel" onchange="loadCourse(this.value)"></select>
+      <div class="legend" id="progress"></div>
+      <div id="nodeList"></div>
+    </div>
+    <div class="card" id="detail"><div class="empty">请选择左侧的知识点</div></div>
+  </div>
+</div>
+<div id="pagePanel"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b id="pageTitle"></b><button class="btn" onclick="closePage()">关闭</button></div><div id="pageImgs"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const TOKEN = localStorage.getItem('cognitive_map_jwt_token');
+let AUTH = null; try { AUTH = JSON.parse(localStorage.getItem('cognitive_map_auth_user') || 'null'); } catch (e) {}
+let COURSE = null, META = {}, CUR = null, DATA = null, TAB = 'quiz';
+const flagged = new Set();
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 2200); }
+async function api(path, opts) {
+  const r = await fetch('/api' + path, Object.assign({}, opts, { headers: Object.assign({ 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, (opts || {}).headers) }));
+  if (r.status === 401 || r.status === 403) throw new Error('无权限或登录已过期，请回主站重新登录');
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+  return r.json();
+}
+function gate(msg) { document.getElementById('gate').style.display = 'block'; document.getElementById('gateMsg').textContent = msg; }
+const ST = { approved: '已通过', needs_revision: '需修改' };
+
+async function init() {
+  if (!TOKEN || !AUTH || !['teacher', 'admin'].includes(AUTH.role)) return gate('请先在主站用教师或管理员账号登录，再打开本页。');
+  document.getElementById('who').textContent = AUTH.name || AUTH.username;
+  try {
+    const cs = await api('/review/courses');
+    if (!cs.length) return gate('目前没有您有权限审核的教材版课程。可以先到“教材导入”页导入一本教材：/import.html');
+    document.getElementById('app').style.display = 'block';
+    document.getElementById('courseSel').innerHTML = cs.map(c => `<option value="${esc(c.id)}">${esc(c.title)}${c.status === 'hidden' ? '（未发布）' : ''}</option>`).join('');
+    const want = new URLSearchParams(location.search).get('course');
+    const first = (want && cs.find(c => c.id === want)) ? want : cs[0].id;
+    document.getElementById('courseSel').value = first;
+    loadCourse(first);
+  } catch (e) { gate(e.message); }
+}
+async function loadCourse(id) {
+  const d = await api('/review/' + encodeURIComponent(id));
+  COURSE = d; META = d.meta || {};
+  renderNodes();
+}
+function renderNodes() {
+  const ns = COURSE.nodes;
+  const ok = ns.filter(n => n.review && n.review.decision === 'approved').length;
+  document.getElementById('progress').textContent = `共 ${ns.length} 个知识点，已通过 ${ok}，需修改 ${ns.filter(n => n.review && n.review.decision === 'needs_revision').length}，未审 ${ns.filter(n => !n.review).length}`;
+  document.getElementById('nodeList').innerHTML = ns.map(n => {
+    const s = n.review ? n.review.decision : 'none';
+    const pages = !n.sections.length ? '未对应教材'
+      : (n.sections[0].from != null ? `第${n.sections[0].from}–${n.sections[n.sections.length - 1].to}页` : n.sections.map(s => s.code).join('、') + ' 节');
+    return `<div class="node ${CUR === n.id ? 'active' : ''}" onclick="openNode('${esc(n.id)}')"><div>${esc(n.label)}<br><small>${pages} · ${n.quizCount}题</small></div><span class="st st-${s}">${ST[s] || '未审'}</span></div>`;
+  }).join('');
+}
+async function openNode(id) {
+  CUR = id; flagged.clear(); renderNodes();
+  DATA = await api(`/review/${encodeURIComponent(COURSE.course.id)}/${encodeURIComponent(id)}`);
+  renderDetail();
+}
+function setTab(t) { TAB = t; renderDetail(); }
+function renderDetail() {
+  const n = COURSE.nodes.find(x => x.id === CUR); const m = DATA.map || { sections: [] };
+  const src = m.sections.map(s => s.from != null ? `${esc(s.code)} ${esc(s.title)}（第${s.from}–${s.to}页）` : `第${esc(s.chapter)}章 ${esc(s.code)} ${esc(s.title)}`).join('；') || '未对应教材小节';
+  let body = '';
+  if (TAB === 'lesson') body = `<div class="lesson">${DATA.lesson || '<div class="empty">暂无讲义</div>'}</div>`;
+  else body = (DATA.quiz || []).map(q => {
+    const warn = q.pageInRange === false;
+    return `<div class="q ${flagged.has(q.id) ? 'flag' : ''}">
+      <div class="q-head"><span>${esc(q.id)} · ${esc(q.difficulty)}</span>
+        <span>${q.sourcePage ? `<span class="page-tag ${warn ? 'warn' : ''}" onclick="showPage(${Number(q.sourcePage)})" title="点击查看教材原页">出自教材第 ${esc(q.sourcePage)} 页${warn ? '（不在对应小节内，请核对）' : ''}</span>`
+          : q.sourceSection ? `<span class="page-tag ${warn ? 'warn' : ''}" onclick="showSection('${esc(q.sourceSection)}')" title="点击查看教材原文">出自教材 ${esc(q.sourceTitle || q.sourceSection)}${q.sourceTitle && q.sourceSection.split('.').length > 2 ? '（' + esc(q.sourceSection) + '）' : ''}${warn ? '（不在对应小节内，请核对）' : ''}</span>`
+          : '<span class="page-tag warn">无出处</span>'}
+        <label style="margin-left:8px;cursor:pointer"><input type="checkbox" ${flagged.has(q.id) ? 'checked' : ''} onchange="toggleFlag('${esc(q.id)}')"> 标记有问题</label></span></div>
+      <div class="q-title">${esc(q.question)}</div>
+      ${(q.options || []).map((o, i) => `<div class="opt ${i === q.correctOptionIndex ? 'ok' : ''}">${String.fromCharCode(65 + i)}. ${esc(o)}${i === q.correctOptionIndex ? ' ✔' : ''}</div>`).join('')}
+      <div class="exp">解析：${esc(q.explanation)}</div>
+      ${q.sourceQuote ? `<div class="quote">教材原文：${esc(q.sourceQuote)}</div>` : ''}
+    </div>`;
+  }).join('');
+  const hist = (DATA.history || []).map(h => `<div>${new Date(h.created_at).toLocaleString()} · ${esc(h.reviewer_name)} · <b>${ST[h.decision] || h.decision}</b>${h.flagged ? ' · 问题题目：' + esc(h.flagged) : ''}${h.comment ? ' · ' + esc(h.comment) : ''}</div>`).join('') || '暂无审核记录';
+  document.getElementById('detail').innerHTML = `
+    <h2>${esc(n.label)}</h2>
+    <div class="src">对应教材：${src} <a href="javascript:void(0)" onclick="showRange()" style="color:#2563eb;margin-left:6px">查看教材原文</a></div>
+    <div class="tabs"><button class="tab ${TAB === 'quiz' ? 'on' : ''}" onclick="setTab('quiz')">题库（${(DATA.quiz || []).length}）</button><button class="tab ${TAB === 'lesson' ? 'on' : ''}" onclick="setTab('lesson')">讲义</button></div>
+    ${body}
+    <div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+      <b style="font-size:14px">审核结论</b>
+      <textarea id="cmt" placeholder="审核意见（可选）：如知识准确性、价值导向、版权、教学适切性等方面的问题"></textarea>
+      <button class="btn btn-ok" onclick="submitReview('approved')">审核通过</button>
+      <button class="btn btn-warn" onclick="submitReview('needs_revision')">需修改</button>
+      <span style="font-size:12px;color:#64748b;margin-left:8px">已标记 ${flagged.size} 道题</span>
+      <div class="hist">${hist}</div>
+    </div>`;
+}
+function toggleFlag(id) { flagged.has(id) ? flagged.delete(id) : flagged.add(id); renderDetail(); }
+async function submitReview(decision) {
+  try {
+    await api(`/review/${encodeURIComponent(COURSE.course.id)}/${encodeURIComponent(CUR)}`, { method: 'POST', body: JSON.stringify({ decision, comment: document.getElementById('cmt').value, flagged: [...flagged] }) });
+    toast('审核记录已保存');
+    await loadCourse(COURSE.course.id); await openNode(CUR);
+  } catch (e) { toast(e.message); }
+}
+function pageUrl(printed) {
+  // 页码对照表在知识点详情接口里（课程列表接口只带 pageBase）
+  const meta = (DATA && DATA.meta && DATA.meta.printedToPdf) ? DATA.meta : META;
+  const pdf = (meta.printedToPdf || {})[String(printed)];
+  return pdf && meta.pageBase ? `${meta.pageBase}/p${String(pdf).padStart(3, '0')}.jpg` : null;
+}
+function showPages(list, title) {
+  const imgs = list.map(p => { const u = pageUrl(p); return u ? `<div style="font-size:12px;color:#64748b">教材第 ${p} 页</div><img src="${u}" loading="lazy">` : ''; }).join('');
+  document.getElementById('pageTitle').textContent = title;
+  document.getElementById('pageImgs').innerHTML = imgs || '<div class="empty">找不到该页</div>';
+  document.getElementById('pagePanel').style.display = 'block';
+}
+function showPage(p) { showPages([p - 1, p, p + 1].filter(x => x > 0), `教材第 ${p} 页（附前后页）`); }
+// 网站版教材：按小节显示原文
+let SECTIONS = null;
+async function loadSections() {
+  const meta = (DATA && DATA.meta) || META;
+  if (!SECTIONS || SECTIONS.url !== meta.sectionsUrl) {
+    const r = await fetch(meta.sectionsUrl); SECTIONS = { url: meta.sectionsUrl, list: await r.json() };
+  }
+  return SECTIONS.list;
+}
+async function showSections(codes, title, highlight) {
+  try {
+    const list = await loadSections();
+    const html = codes.map(c => {
+      const s = list.find(x => x.code === c); if (!s) return '';
+      let body = esc(s.text);
+      if (highlight) body = body.split(esc(highlight)).join(`<mark>${esc(highlight)}</mark>`);
+      return `<div style="font-weight:600;margin:8px 0 4px">第${s.chapter}章 ${esc(s.code)} ${esc(s.title)} <a href="${esc(s.url)}" target="_blank" style="font-weight:400;font-size:12px;color:#2563eb">在教材网站打开本章</a></div><div style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#334155">${body}</div>`;
+    }).join('<hr style="margin:12px 0;border:none;border-top:1px dashed #cbd5e1">');
+    document.getElementById('pageTitle').textContent = title;
+    document.getElementById('pageImgs').innerHTML = html || '<div class="empty">找不到该小节</div>';
+    document.getElementById('pagePanel').style.display = 'block';
+  } catch (e) { toast('读取教材原文失败'); }
+}
+function showSection(code) {
+  const top = String(code).split('.').slice(0, 2).join('.');
+  const q = (DATA.quiz || []).find(x => x.sourceSection === code);
+  showSections([top], `教材 ${code} 节原文`, q && q.sourceQuote ? q.sourceQuote.slice(0, 12) : null);
+}
+function showRange() {
+  const s = (DATA.map || {}).sections || []; if (!s.length) return toast('该知识点未对应教材');
+  if (s[0].from == null) return showSections(s.map(x => x.code), '对应教材原文');
+  const list = []; s.forEach(x => { for (let p = x.from; p <= x.to && list.length < 30; p++) if (!list.includes(p)) list.push(p); });
+  showPages(list, '对应教材原页');
+}
+function closePage() { document.getElementById('pagePanel').style.display = 'none'; }
+init();
+</script>
+</body>
+</html>

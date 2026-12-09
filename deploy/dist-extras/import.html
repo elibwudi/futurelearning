@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>教材导入 - 认知图谱学习平台</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f1f5f9; color: #1e293b; }
+  .container { max-width: 980px; margin: 0 auto; padding: 20px 16px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #64748b; font-size: 13px; margin-bottom: 16px; line-height: 1.7; }
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 15px; margin-bottom: 12px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .tab { border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 7px 16px; font-size: 13px; cursor: pointer; }
+  .tab.on { background: #2563eb; color: #fff; border-color: #2563eb; }
+  label { display: block; font-size: 13px; color: #475569; margin: 10px 0 4px; }
+  input[type=text], input[type=url] { width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+  input[type=file] { font-size: 13px; }
+  .hint { font-size: 12px; color: #64748b; margin-top: 4px; line-height: 1.6; }
+  .btn { border: none; border-radius: 6px; padding: 9px 20px; font-size: 14px; cursor: pointer; background: #2563eb; color: #fff; margin-top: 14px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .job { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .job-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .job-meta { font-size: 12px; color: #64748b; margin-top: 2px; word-break: break-all; }
+  .bar { height: 8px; background: #e2e8f0; border-radius: 4px; margin: 8px 0 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: #2563eb; transition: width .5s; }
+  .msg { font-size: 13px; color: #334155; }
+  .st { font-size: 12px; padding: 1px 8px; border-radius: 9px; white-space: nowrap; align-self: flex-start; }
+  .st-queued, .st-running { background: #dbeafe; color: #1d4ed8; }
+  .st-done { background: #dcfce7; color: #15803d; }
+  .st-rejected, .st-failed { background: #fee2e2; color: #b91c1c; }
+  .msg.err { color: #b91c1c; }
+  a { color: #2563eb; }
+  #gate { max-width: 420px; margin: 80px auto; text-align: center; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #1e293b; color: #fff; padding: 8px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .3s; z-index: 99; }
+  .steps { font-size: 12px; color: #475569; background: #f8fafc; border-radius: 6px; padding: 10px 12px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<div id="gate" class="card" style="display:none"><h2>教材导入</h2><p id="gateMsg" style="color:#64748b;font-size:14px;margin:12px 0 18px"></p><a href="/">← 返回主站登录</a></div>
+<div id="app" class="container" style="display:none">
+  <h1>教材导入</h1>
+  <p class="sub">上传教材 PDF 或填写教材仓库地址，平台在后台依据教材全书自动生成课程：知识图谱、每个知识点的讲义（含教材插图）和题库（每题可追溯教材出处）。完成后课程处于隐藏状态，自动转到"教材审核"页，审核通过后再发布给学生。当前用户：<span id="who"></span> · <a href="/review.html">教材审核</a> · <a href="/">返回主站</a></p>
+  <div class="card">
+    <h2>新建导入</h2>
+    <div class="tabs"><button class="tab on" id="tPdf" onclick="setMode('pdf')">上传 PDF</button><button class="tab" id="tRepo" onclick="setMode('repo')">仓库地址</button></div>
+    <div id="fPdf">
+      <label>教材 PDF 文件</label>
+      <input type="file" id="pdf" accept="application/pdf,.pdf">
+      <div class="hint">须为文字版 PDF（由 Word、WPS 或排版软件导出，能选中复制文字）。扫描版（图片型）PDF 会被拒绝，因为无法提取教材原文。最大 500MB。</div>
+    </div>
+    <div id="fRepo" style="display:none">
+      <label>仓库地址</label>
+      <input type="url" id="repo" placeholder="https://github.com/用户名/仓库名">
+      <div class="hint">支持 GitHub / Gitee 公开仓库：mkdocs 网络教材（docs/chapters 目录，可保留交互动画），或仓库中附带的文字版 PDF 教材。</div>
+    </div>
+    <label>课程名称（可选，不填则用教材名）</label>
+    <input type="text" id="title" maxlength="60" placeholder="例如：自然语言处理">
+    <button class="btn" id="go" onclick="submitJob()">开始导入</button>
+    <div class="steps" style="margin-top:14px">处理步骤：解析教材（逐页文字、章节、插图）→ 构建知识图谱（知识点与先修关系）→ 逐个知识点依据对应教材原文生成讲义和 10 道题 → 嵌入交互动画（仓库教材）→ 完成，转到审核页。一本 150 页左右的教材约需 10–20 分钟，可以关闭本页，稍后回来查看。</div>
+  </div>
+  <div class="card"><h2>导入记录</h2><div id="jobs"><div class="hint">暂无</div></div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const TOKEN = localStorage.getItem('cognitive_map_jwt_token');
+let AUTH = null; try { AUTH = JSON.parse(localStorage.getItem('cognitive_map_auth_user') || 'null'); } catch (e) {}
+let MODE = 'pdf', WATCH = null;
+try { WATCH = sessionStorage.getItem('import_watch'); } catch (e) {}
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 2600); }
+function gate(m) { document.getElementById('gate').style.display = 'block'; document.getElementById('gateMsg').textContent = m; }
+async function api(path, opts) {
+  const r = await fetch('/api' + path, Object.assign({}, opts, { headers: Object.assign({ 'Authorization': 'Bearer ' + TOKEN }, (opts || {}).headers || {}) }));
+  if (r.status === 401 || r.status === 403) throw new Error('无权限或登录已过期，请回主站重新登录');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+function setMode(m) {
+  MODE = m;
+  document.getElementById('tPdf').classList.toggle('on', m === 'pdf'); document.getElementById('tRepo').classList.toggle('on', m === 'repo');
+  document.getElementById('fPdf').style.display = m === 'pdf' ? '' : 'none'; document.getElementById('fRepo').style.display = m === 'repo' ? '' : 'none';
+}
+async function submitJob() {
+  const btn = document.getElementById('go'); const title = document.getElementById('title').value.trim();
+  try {
+    btn.disabled = true; let d;
+    if (MODE === 'pdf') {
+      const f = document.getElementById('pdf').files[0];
+      if (!f) throw new Error('请选择 PDF 文件');
+      if (!/\.pdf$/i.test(f.name)) throw new Error('只支持 PDF 文件');
+      const fd = new FormData(); fd.append('file', f); fd.append('title', title);
+      btn.textContent = '上传中…';
+      d = await api('/import/pdf', { method: 'POST', body: fd });
+    } else {
+      const url = document.getElementById('repo').value.trim();
+      if (!url) throw new Error('请填写仓库地址');
+      d = await api('/import/repo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, title }) });
+    }
+    WATCH = d.id; try { sessionStorage.setItem('import_watch', d.id); } catch (e) {}
+    toast('已提交，后台开始处理'); loadJobs();
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; btn.textContent = '开始导入'; }
+}
+const ST = { queued: '排队中', running: '处理中', done: '已完成', rejected: '已拒绝', failed: '失败' };
+async function loadJobs() {
+  try {
+    const js = await api('/import/jobs');
+    document.getElementById('jobs').innerHTML = js.length ? js.map(j => `
+      <div class="job">
+        <div class="job-head"><b>${esc(j.title || (j.kind === 'pdf' ? j.source : j.source.split('/').slice(-1)[0]))}</b><span class="st st-${j.status}">${ST[j.status] || j.status}</span></div>
+        <div class="job-meta">${j.kind === 'pdf' ? 'PDF：' : '仓库：'}${esc(j.source)} · ${new Date(j.created_at).toLocaleString()}${AUTH.role === 'admin' ? ' · ' + esc(j.user_name) : ''}</div>
+        ${['queued', 'running'].includes(j.status) ? `<div class="bar"><div style="width:${j.progress || 0}%"></div></div><div class="msg">${esc(j.stage)}${j.message ? '：' + esc(j.message) : ''}</div>` : ''}
+        ${j.status === 'done' ? `<div class="msg">${esc(j.message)} <a href="/review.html?course=${encodeURIComponent(j.course_id)}">去审核 →</a></div>` : ''}
+        ${['rejected', 'failed'].includes(j.status) ? `<div class="msg err">${esc(j.message)}</div>` : ''}
+      </div>`).join('') : '<div class="hint">暂无</div>';
+    const w = WATCH && js.find(j => j.id === WATCH);
+    if (w && w.status === 'done' && w.course_id) {
+      try { sessionStorage.removeItem('import_watch'); } catch (e) {}
+      toast('导入完成，正在转到审核页…');
+      setTimeout(() => location.href = '/review.html?course=' + encodeURIComponent(w.course_id), 1500);
+      return;
+    }
+    if (w && ['rejected', 'failed'].includes(w.status)) { try { sessionStorage.removeItem('import_watch'); } catch (e) {} WATCH = null; toast(w.message); }
+    const active = js.some(j => ['queued', 'running'].includes(j.status));
+    setTimeout(loadJobs, active ? 3000 : 15000);
+  } catch (e) { toast(e.message); setTimeout(loadJobs, 15000); }
+}
+if (!TOKEN || !AUTH || !['teacher', 'admin'].includes(AUTH.role)) gate('请先在主站用教师或管理员账号登录，再打开本页。');
+else { document.getElementById('app').style.display = 'block'; document.getElementById('who').textContent = AUTH.name || AUTH.username; loadJobs(); }
+</script>
+</body>
+</html>
