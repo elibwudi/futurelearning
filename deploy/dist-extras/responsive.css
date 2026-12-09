@@ -1,0 +1,101 @@
+/* Presentation-only additions to the exact deployed site. No application script changes. */
+@media (max-width: 767px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body { overflow-x: hidden; }
+  #root { min-width: 0; }
+  #root button { touch-action: manipulation; min-height: 44px; }
+  #root input, #root textarea, #root select { font-size: 16px; max-width: 100%; }
+  #root h1, #root h2, #root h3, #root p { overflow-wrap: anywhere; }
+  #root h1 { font-size: 1.25rem; line-height: 1.5; }
+  #root > .min-h-screen.p-8 { padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  #root > .min-h-screen > .max-w-6xl > .flex.justify-between.items-end {
+    flex-direction: column; align-items: stretch; gap: 16px;
+  }
+  #root > .min-h-screen > .max-w-6xl > .flex.justify-between.items-end > div { min-width: 0; }
+  #root > .min-h-screen h1 { font-size: 24px; line-height: 1.4; }
+  #root > .min-h-screen h1 svg { width: 28px; height: 28px; flex-shrink: 0; }
+  #root > .min-h-screen .flex.items-center.gap-3 { flex-wrap: wrap; }
+  #root > .min-h-screen .flex.items-center.gap-3 > button { flex-shrink: 0; white-space: nowrap; }
+  #root > .min-h-screen .grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  #root > .min-h-screen .p-6 { padding: 16px; }
+
+  /* Original course learner: whole graph stays present, lesson scrolls below it. */
+  #root > .h-screen { height: 100vh; height: 100dvh; min-height: 0; }
+  #root > .h-screen > header.h-20 {
+    height: auto; padding: 10px 12px; flex-direction: column; align-items: stretch; gap: 6px;
+    padding-top: max(10px, env(safe-area-inset-top));
+  }
+  #root > .h-screen > header > .flex.items-center { min-width: 0; gap: 8px; }
+  #root > .h-screen > header > .flex.items-center > .flex-col { min-width: 0; flex: 1; }
+  #root > .h-screen > header > .flex-col.items-end { min-width: 0; width: 100%; align-items: stretch; }
+  #root > .h-screen > header > .flex-col.items-end > .flex.items-end { align-self: flex-end; margin-bottom: 0; }
+  #root > .h-screen > header > .flex-col.items-end > .mt-1 { font-size: 11px; }
+  #root > .h-screen > .flex-1.flex.overflow-hidden { flex-direction: column; min-height: 0; }
+  #root > .h-screen > header + .flex-1 > .transition-all { min-width: 0; padding: 8px; }
+  #root > .h-screen > header + .flex-1 > .w-full { flex: 1; min-height: 0; }
+  #root > .h-screen > header + .flex-1 > .w-1\/2.transition-all {
+    width: 100%; flex: 0 0 28vh; flex-basis: 28dvh; min-height: 190px; max-height: 280px;
+  }
+  #root > .h-screen > header + .flex-1 > .w-1\/2.border-l {
+    width: 100%; flex: 1; min-height: 0; height: auto; border-left: 0; border-top: 1px solid #cbd5e1;
+  }
+  #root > .h-screen > header + .flex-1 > .border-l > .absolute { top: -20px; left: auto; right: 8px; }
+  #root > .h-screen > header + .flex-1 > .border-l > .h-full.p-6 { padding: 12px; }
+  #root > .h-screen > header + .flex-1 > .border-l h2 { padding-right: 44px; }
+  #root .group > .absolute.top-4.right-4 { top: 8px; right: 8px; flex-direction: row; gap: 4px; }
+  #root .group > .absolute.top-4.right-4 button { min-width: 40px; min-height: 40px; padding: 8px; }
+  #root .absolute.top-8.left-1\/2 { top: 12px; max-width: calc(100% - 150px); padding: 8px 12px; font-size: 12px; animation: none; }
+  #root .group > .absolute.bottom-4 { bottom: 8px; left: 8px; right: 8px; padding: 6px 8px; flex-direction: row; flex-wrap: wrap; gap: 4px 8px; font-size: 10px; }
+  #root .group > .absolute.bottom-4 > .flex { gap: 4px; white-space: nowrap; }
+  #root .group > .absolute.bottom-4 > .border-t { flex-basis: 100%; margin-top: 0; padding-top: 2px; }
+  #root .prose { max-width: 100%; overflow-wrap: anywhere; }
+  #root .prose img, #root video, #root iframe { max-width: 100%; }
+  #root .prose pre, #root .prose table { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #root .prose table { display: block; }
+  #root .prose pre { white-space: pre; }
+
+  /* Existing dialogs and editing tools retain their original controls. */
+  #root .fixed.inset-0 { padding: 8px; overflow-y: auto; }
+  #root .fixed.inset-0 > .bg-white { width: 100%; max-width: 100%; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); min-width: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  #root .fixed.inset-0 .p-6 { padding: 12px; }
+  #root .fixed.inset-0 .flex.border-b { flex-wrap: wrap; }
+  #root .fixed.inset-0 .grid-cols-2, #root .fixed.inset-0 .grid-cols-3 { grid-template-columns: minmax(0, 1fr); }
+  #root .fixed.inset-0 .min-w-\[300px\] { min-width: 0; }
+  #root .overflow-x-auto { max-width: 100%; -webkit-overflow-scrolling: touch; }
+  #root .tiptap-container { min-height: 280px; min-width: 0; }
+  #root .tiptap-toolbar { gap: 4px; padding: 6px; }
+  #root .tiptap-container .ProseMirror { font-size: 16px; padding: 12px; }
+  #root .tiptap-toolbar button { min-height: 36px; }
+  #root > .h-screen > .flex-1 > .w-1\/3, #root > .h-screen > .flex-1 > .w-96 {
+    width: 100%; max-height: 42vh; max-height: 42dvh; flex: 0 0 auto; overflow-y: auto;
+  }
+  #root > .h-screen > .flex-1 > .flex-1 { min-height: 240px; min-width: 0; }
+
+  #root > .h-screen > header.h-16 { height: auto; min-height: 64px; padding: 8px 12px; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+  #root > .h-screen > header.h-16 > div:first-child { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  #root > .h-screen > header.h-16 > div:last-child { margin-left: auto; flex-wrap: wrap; }
+  #root > .h-screen > header.h-16 h1 { font-size: 18px; }
+  #root > .h-screen.bg-white > .flex-1.flex.overflow-hidden { overflow-y: auto; }
+  #root > .h-screen > .flex-1 > .w-\[450px\] { width: 100%; flex: 0 0 auto; max-height: 55vh; max-height: 55dvh; min-height: 260px; border-right: 0; border-bottom: 1px solid #cbd5e1; }
+  #root > .h-screen > .flex-1 > .w-\[450px\] .p-6 { padding: 12px; }
+
+  #root .fixed.inset-0 .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #root .user-management-table table { min-width: 720px; }
+  #root .user-management-table th.hidden, #root .user-management-table td.hidden { display: table-cell; }
+  #root .user-management-table th, #root .user-management-table td { white-space: nowrap; }
+  #app.container { padding: 16px 12px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  #app .layout { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  #app .layout > div { min-width: 0; }
+  #app .card { min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #app .btn { min-height: 44px; white-space: nowrap; touch-action: manipulation; }
+  #app input[type=text] { font-size: 16px; min-width: 0; }
+  #app .cls-name { overflow-wrap: anywhere; }
+  #app table { min-width: 500px; }
+
+  /* On short screens the original lesson must remain reachable by scrolling. */
+  @media (max-height: 600px) {
+    #root > .h-screen > header.h-20 + .flex-1.flex.overflow-hidden { overflow-y: auto; }
+    #root > .h-screen > header.h-20 + .flex-1 > .w-1\/2.transition-all { flex: 0 0 140px; min-height: 140px; max-height: none; }
+    #root > .h-screen > header.h-20 + .flex-1 > .w-1\/2.border-l { flex: 0 0 480px; height: 480px; min-height: 480px; }
+  }
+}

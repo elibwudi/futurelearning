@@ -1,0 +1,22 @@
+@media (max-width: 640px) {
+  .user-management-table {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .user-management-table th:last-child,
+  .user-management-table td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    box-shadow: -8px 0 12px rgba(15, 23, 42, 0.05);
+  }
+  .user-management-table th:last-child {
+    background: #f8fafc;
+  }
+  .user-management-table td:last-child {
+    background: #fff;
+  }
+  .user-management-table tr:hover td:last-child {
+    background: #f8fafc;
+  }
+}

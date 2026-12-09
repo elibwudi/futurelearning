@@ -4,7 +4,8 @@
   "description": "Backend for Cognitive Map Learning Platform",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "jest --runInBand"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.8.0",
@@ -17,6 +18,12 @@
     "multer": "^2.0.2",
     "pg": "^8.20.0",
     "prisma": "^5.22.0",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^5.1.7",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^7.1.0",
+    "sanitize-html": "^2.13.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
   }
 }

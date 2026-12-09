@@ -19,12 +19,37 @@ model User {
   salt         String?
   role         String   @default("student")
   isAnonymous  Boolean  @default(false)
+  classId      String?
+
+  teachingUnit    String?
+  grade           String?
+  classNo         String?
+  idCard          String?
+  major           String?
+  ethnicity       String?
+  politicalStatus String?
+  studyDuration   String?
+  studyForm       String?
+  studentType     String?
 
   courses     Course[]
   progress    Progress[]
   permissions CoursePermission[]
+  klass       Class?   @relation("ClassStudents", fields: [classId], references: [id])
 
+  @@index([classId])
   @@map("users")
+}
+
+model Class {
+  id        String   @id
+  name      String   @unique
+  teacherId String?
+  createdAt DateTime @default(now())
+
+  students  User[]   @relation("ClassStudents")
+
+  @@map("classes")
 }
 
 model Course {

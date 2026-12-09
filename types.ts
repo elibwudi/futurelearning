@@ -1,10 +1,9 @@
-
 export enum NodeStatus {
   LOCKED = 'LOCKED',
   AVAILABLE = 'AVAILABLE',
   LEARNING = 'LEARNING',
   MASTERED = 'MASTERED',
-  REMEDIATION = 'REMEDIATION' // Failed the quiz, needs review
+  REMEDIATION = 'REMEDIATION', // Failed the quiz, needs review
 }
 
 export interface GraphNode {
@@ -46,12 +45,6 @@ export interface QuizQuestion {
   explanation: string;
 }
 
-export interface QuizResult {
-  passed: boolean;
-  score: number;
-  feedback: string;
-}
-
 // --- Platform Types ---
 
 export interface User {
@@ -69,10 +62,10 @@ export interface Course {
   rawText: string; // The full textbook content
   graphData: KnowledgeGraphData;
   createdAt: number;
-  status?: 'draft' | 'ready' | 'hidden'; // Course maturity status
+  status?: 'draft' | 'ready' | 'hidden';
   authorId?: string;
-  hasPermission?: boolean; // Whether current user can edit this course
-  permissionLevel?: 'owner' | 'member' | null; // Permission level: owner (full), member (content only), or none
+  hasPermission?: boolean;
+  permissionLevel?: 'owner' | 'member' | null;
 }
 
 // --- Settings Types ---
@@ -82,24 +75,24 @@ export type AIProvider = 'deepseek' | 'zhipu' | 'openai' | 'qwen' | 'gemini';
 export interface AISettings {
   provider: AIProvider;
 
-  // OpenAI Compatible
-  openaiBaseUrl: string; // e.g., http://10.255.1.118:8000/v1
-  openaiApiKey: string;
-  openaiModel: string;   // e.g., gemma-4-moe
-
   // DeepSeek
   deepseekApiKey: string;
-  deepseekModel: string; // e.g., deepseek-chat
+  deepseekModel: string;
 
   // Zhipu (ChatGLM)
   zhipuApiKey: string;
-  zhipuModel: string; // e.g., glm-4-flash
+  zhipuModel: string;
+
+  // OpenAI compatible
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
 
   // Qwen (Tongyi Qianwen)
   qwenApiKey: string;
-  qwenModel: string; // e.g., qwen-turbo
+  qwenModel: string;
 
-  // Google Gemini
+  // Gemini
   geminiApiKey: string;
-  geminiModel: string; // e.g., gemini-1.5-flash
+  geminiModel: string;
 }

@@ -6,17 +6,32 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const path = require('path');
 const crypto = require('crypto');
-const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
 const fs = require('fs');
 const multer = require('multer');
 const jwt = require('jsonwebtoken'); // New Dependency
+const rateLimit = require('express-rate-limit');
+const helmet = require('helmet');
+const sanitizeHtml = require('sanitize-html');
 
 const app = express();
 const PORT = process.env.PORT || 3008;
-const SECRET_KEY = "your-secret-key-change-this-in-production"; // JWT Secret
+const SECRET_KEY = process.env.JWT_SECRET || "your-secret-key-change-this-in-production"; // JWT Secret (from .env)
 
 // Allow explicit CORS for dev ports
 app.use(cors());
+
+// ---- Security hardening (2026-08) ----
+// 1) Security response headers (CSP off: frontend uses CDN assets)
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+// 2) Global API rate limit (NAT/classroom-friendly)
+const globalLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 2000, standardHeaders: true, legacyHeaders: false, message: { error: '请求过于频繁,请稍后再试' } });
+app.use('/api', globalLimiter);
+// 3) Auth endpoints: anti brute-force
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, message: { error: '登录尝试过于频繁,请15分钟后再试' } });
+app.use('/api/auth', authLimiter);
+// 4) AI generation endpoint: cost & abuse control
+const aiLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false, message: { error: 'AI 请求过于频繁,请稍后再试' } });
+app.use('/api/ai', aiLimiter);
 // Increase limit for PDF text uploads (and large requests)
 app.use(bodyParser.json({ limit: '1024mb' }));
 app.use(bodyParser.urlencoded({ limit: '1024mb', extended: true }));
@@ -327,8 +342,8 @@ app.get('/api/users', authenticateToken, (req, res) => {
     // Only admin can see user list
     if (req.user.role !== 'admin') return res.sendStatus(403);
 
-    prisma.user.findMany({ select: { id: true, name: true, role: true, username: true, isAnonymous: true }, orderBy: [{ isAnonymous: 'asc' }, { role: 'asc' }, { username: 'asc' }] })
-        .then(rows => res.json(rows))
+    prisma.user.findMany({ select: { id: true, name: true, role: true, username: true, isAnonymous: true, classId: true, klass: { select: { name: true } } }, orderBy: [{ isAnonymous: 'asc' }, { role: 'asc' }, { username: 'asc' }] })
+        .then(rows => res.json(rows.map(r => ({ id: r.id, name: r.name, role: r.role, username: r.username, isAnonymous: r.isAnonymous, classId: r.classId, className: r.klass ? r.klass.name : null }))))
         .catch(err => res.status(500).json({ error: err.message }));
 });
 
@@ -358,9 +373,23 @@ app.delete('/api/users/:id', authenticateToken, (req, res) => {
     if (req.params.id === 'u_admin') return res.status(403).json({ error: "Cannot delete default admin" });
     if (req.params.id === req.user.id) return res.status(403).json({ error: "Cannot delete yourself" });
 
-    prisma.user.delete({ where: { id: req.params.id } })
-        .then(() => res.json({ message: "User deleted" }))
-        .catch(err => res.status(500).json({ error: err.message }));
+    prisma.course.count({ where: { authorId: req.params.id } })
+        .then(courseCount => {
+            if (courseCount > 0) {
+                return res.status(409).json({ error: `该用户创建了 ${courseCount} 门课程，请先转移或删除这些课程后再删除用户。` });
+            }
+
+            return prisma.$transaction([
+                prisma.progress.deleteMany({ where: { userId: req.params.id } }),
+                prisma.coursePermission.deleteMany({ where: { userId: req.params.id } }),
+                prisma.user.delete({ where: { id: req.params.id } })
+            ]).then(() => res.json({ message: "User deleted" }));
+        })
+        .catch(err => {
+            if (err.code === 'P2025') return res.status(404).json({ error: "User not found" });
+            console.error("User deletion failed:", err.message);
+            res.status(500).json({ error: "删除用户失败，请稍后重试" });
+        });
 });
 
 app.put('/api/users/:id/password', authenticateToken, (req, res) => {
@@ -413,6 +442,81 @@ app.put('/api/users/:id/password', authenticateToken, (req, res) => {
             });
     }
 });
+
+// ==================== 班级管理 Routes (2026-09) ====================
+app.get('/api/classes', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    prisma.class.findMany({ include: { _count: { select: { students: true } } }, orderBy: { createdAt: 'asc' } })
+        .then(rows => res.json(rows.map(r => ({ id: r.id, name: r.name, teacherId: r.teacherId, createdAt: r.createdAt, studentCount: r._count.students }))))
+        .catch(err => res.status(500).json({ error: err.message }));
+});
+
+app.post('/api/classes', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    const { name, teacherId } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error: "班级名称不能为空" });
+    const newId = 'c_' + Date.now();
+    prisma.class.create({ data: { id: newId, name: name.trim(), teacherId: teacherId || null } })
+        .then(() => res.json({ id: newId, name: name.trim(), teacherId: teacherId || null }))
+        .catch(err => {
+            if (err.code === 'P2002') return res.status(409).json({ error: "同名班级已存在" });
+            res.status(500).json({ error: err.message });
+        });
+});
+
+app.put('/api/classes/:id', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    const { name, teacherId } = req.body;
+    const data = {};
+    if (name !== undefined) { if (!name.trim()) return res.status(400).json({ error: "班级名称不能为空" }); data.name = name.trim(); }
+    if (teacherId !== undefined) data.teacherId = teacherId || null;
+    prisma.class.update({ where: { id: req.params.id }, data })
+        .then(() => res.json({ message: "更新成功" }))
+        .catch(err => {
+            if (err.code === 'P2025') return res.status(404).json({ error: "班级不存在" });
+            if (err.code === 'P2002') return res.status(409).json({ error: "同名班级已存在" });
+            res.status(500).json({ error: err.message });
+        });
+});
+
+app.delete('/api/classes/:id', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    prisma.class.findUnique({ where: { id: req.params.id }, include: { _count: { select: { students: true } } } }).then(row => {
+        if (!row) return res.status(404).json({ error: "班级不存在" });
+        if (row._count.students > 0) return res.status(409).json({ error: "该班级还有 " + row._count.students + " 名学生，请先移出后再删除" });
+        return prisma.class.delete({ where: { id: req.params.id } }).then(() => res.json({ message: "班级已删除" }));
+    }).catch(err => res.status(500).json({ error: err.message }));
+});
+
+app.post('/api/classes/:id/students', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    const { userId } = req.body;
+    if (!userId) return res.status(400).json({ error: "缺少用户ID" });
+    prisma.class.findUnique({ where: { id: req.params.id } }).then(klass => {
+        if (!klass) return res.status(404).json({ error: "班级不存在" });
+        return prisma.user.findUnique({ where: { id: userId } }).then(u => {
+            if (!u) return res.status(404).json({ error: "用户不存在" });
+            if (u.isAnonymous) return res.status(400).json({ error: "匿名用户不能分班" });
+            return prisma.user.update({ where: { id: userId }, data: { classId: req.params.id } })
+                .then(() => res.json({ message: u.classId && u.classId !== req.params.id ? "已转班" : "已分入班级" }));
+        });
+    }).catch(err => res.status(500).json({ error: err.message }));
+});
+
+app.delete('/api/classes/:id/students/:userId', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    prisma.user.updateMany({ where: { id: req.params.userId, classId: req.params.id }, data: { classId: null } })
+        .then(r => r.count === 0 ? res.status(404).json({ error: "该学生不在此班级" }) : res.json({ message: "已移出班级" }))
+        .catch(err => res.status(500).json({ error: err.message }));
+});
+
+app.get('/api/classes/:id/students', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+    prisma.user.findMany({ where: { classId: req.params.id }, select: { id: true, name: true, username: true, role: true, progress: { select: { courseId: true } } }, orderBy: { username: 'asc' } })
+        .then(rows => res.json(rows.map(r => ({ id: r.id, name: r.name, username: r.username, role: r.role, progressCount: r.progress.length }))))
+        .catch(err => res.status(500).json({ error: err.message }));
+});
+
 
 app.get('/api/settings', (req, res) => {
     prisma.settings.findUnique({ where: { id: 1 } })
@@ -468,10 +572,26 @@ app.post('/api/cache', authenticateToken, (req, res) => {
     }).catch(err => res.status(500).json({ error: err.message }));
 
     function saveCache() {
+        // XSS protection: sanitize AI-generated rich text before persisting
+        const safeData = (type === 'lesson' || type === 'remediation') && typeof data === 'string'
+            ? sanitizeHtml(data, {
+                allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'video', 'audio', 'source', 'h1', 'h2']),
+                allowedAttributes: {
+                    '*': ['style', 'class', 'id'],
+                    'a': ['href', 'name', 'target'],
+                    'img': ['src', 'alt', 'title', 'width', 'height'],
+                    'video': ['src', 'controls', 'width', 'height', 'poster'],
+                    'audio': ['src', 'controls'],
+                    'source': ['src', 'type']
+                },
+                allowedSchemes: ['http', 'https', 'mailto'],
+                allowedSchemesByTag: { img: ['http', 'https', 'data'], video: ['http', 'https'], audio: ['http', 'https'], source: ['http', 'https'] }
+              })
+            : data;
         prisma.contentCache.upsert({
             where: { courseId_nodeId_type: { courseId, nodeId, type } },
-            update: { data },
-            create: { courseId, nodeId, type, data, createdAt: new Date() }
+            update: { data: safeData },
+            create: { courseId, nodeId, type, data: safeData, createdAt: new Date() }
         }).then(() => res.json({ message: "Cache saved" }))
           .catch(err => res.status(400).json({ error: err.message }));
     }

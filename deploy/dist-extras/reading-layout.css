@@ -1,0 +1,92 @@
+/* Layout-only companion: the original graph and reader remain mounted. */
+@media (max-width: 767px) {
+  #root > [data-reading-layout] > [data-reading-course-header] {
+    height: 56px !important;
+    min-height: 56px;
+    padding: 6px 12px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 8px !important;
+  }
+  #root [data-reading-course-header] > div:first-child { flex: 1; min-width: 0; }
+  #root [data-reading-course-title] {
+    font-size: 16px !important; line-height: 22px !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #root [data-reading-progress] {
+    width: auto !important; min-width: 0 !important; flex: none !important;
+  }
+  #root [data-reading-progress] > div:first-child { margin: 0 !important; }
+  #root [data-reading-progress] .text-2xl { font-size: 18px; line-height: 24px; }
+  #root [data-reading-layout]:not([data-reading-details-open]) [data-reading-detail] { display: none !important; }
+  #root > [data-reading-layout][data-reading-details-open] > [data-reading-course-header] {
+    height: auto !important; flex-direction: column !important; align-items: stretch !important;
+    max-height: 30vh; overflow-y: auto; flex-shrink: 0;
+  }
+  #root [data-reading-details-open] [data-reading-progress] { width: 100% !important; }
+  #root [data-reading-details-open] [data-reading-course-title] { white-space: normal; }
+
+  #root > [data-reading-layout] > [data-reading-main] {
+    position: relative !important; overflow: hidden !important;
+    flex-direction: column !important; min-height: 0 !important;
+  }
+  #root .reading-display-toolbar {
+    position: relative; z-index: 40; flex: 0 0 48px;
+    display: flex; align-items: center; gap: 6px; padding: 2px 8px;
+    background: #f8fafc; border-bottom: 1px solid #e2e8f0;
+  }
+  #root .reading-display-button {
+    min-height: 44px; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid #cbd5e1; background: white; color: #334155;
+    font-size: 13px; line-height: 20px; white-space: nowrap;
+  }
+  #root .reading-display-button:first-child { flex: 1; color: #1d4ed8; border-color: #bfdbfe; }
+  #root .reading-display-button[hidden] { display: none; }
+  #root .reading-display-button:focus-visible { outline: 2px solid #2563eb; outline-offset: -3px; }
+  #root [data-reading-graph] {
+    position: absolute !important; inset: 48px 0 0 !important;
+    width: 100% !important; height: auto !important;
+    min-height: 0 !important; max-height: none !important;
+    flex: none !important; padding: 8px !important;
+    transition: none !important; z-index: 30;
+    visibility: hidden; pointer-events: none;
+  }
+  #root [data-reading-graph-open] [data-reading-graph] { visibility: visible; pointer-events: auto; }
+  #root [data-reading-graph] svg.w-full.h-full {
+    height: calc(100% - 120px) !important; margin-top: 56px;
+  }
+  #root [data-reading-lesson] {
+    width: 100% !important; height: 0 !important;
+    min-height: 0 !important; flex: 1 1 0 !important;
+    border: 0 !important; box-shadow: none !important;
+  }
+  #root [data-reading-graph-open] [data-reading-lesson] { visibility: hidden; pointer-events: none; }
+  #root [data-reading-lesson] > .absolute { top: 6px !important; right: 8px !important; left: auto !important; }
+  #root [data-reading-inner] { height: 100% !important; padding: 0 !important; min-height: 0; }
+  #root [data-reading-card] {
+    height: 100% !important; min-height: 0;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  }
+  #root [data-reading-node-header] {
+    padding: 8px 56px 8px 12px !important;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  }
+  #root [data-reading-node-title] {
+    order: 1; min-width: 0; margin: 0 !important; padding: 0 !important;
+    font-size: 18px !important; line-height: 26px !important;
+  }
+  #root [data-reading-node-status] { order: 2; margin: 0 !important; font-size: 11px; line-height: 18px; }
+  #root [data-reading-node-header] > [data-reading-detail] { order: 3; flex-basis: 100%; margin: 4px 0 0; }
+  #root [data-reading-details-open] [data-reading-node-header] { max-height: 25vh; overflow-y: auto; flex-shrink: 0; }
+  #root [data-reading-node-header][data-reading-node-actions="yes"] { padding-right: 104px !important; }
+  #root [data-reading-node-header] > button { top: 6px !important; right: 56px !important; }
+  #root [data-reading-body] {
+    min-height: 0 !important; flex: 1 1 0 !important;
+    padding: 12px 16px !important; overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  #root [data-reading-body] .prose { font-size: 16px; line-height: 1.7; }
+  #root [data-reading-document] { gap: 16px !important; }
+  #root [data-reading-layout]:not([data-reading-chat-open]) [data-reading-chat],
+  #root [data-reading-layout]:not([data-reading-chat-open]) [data-reading-chat-divider] { display: none !important; }
+}

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>班级管理 - 认知图谱学习平台</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f1f5f9; color: #1e293b; }
+  .container { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #64748b; font-size: 13px; margin-bottom: 20px; }
+  .layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 16px; }
+  .card h2 { font-size: 15px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .btn { border: none; border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-danger { background: #fee2e2; color: #dc2626; }
+  .btn-sm { padding: 3px 10px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  input[type=text] { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 10px; font-size: 13px; width: 100%; }
+  .cls-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; margin-bottom: 6px; border: 1px solid transparent; }
+  .cls-item:hover { background: #f8fafc; }
+  .cls-item.active { background: #eff6ff; border-color: #bfdbfe; }
+  .cls-name { font-weight: 600; font-size: 14px; }
+  .cls-count { font-size: 12px; color: #64748b; }
+  .cls-ops { display: flex; gap: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: #64748b; font-weight: 500; padding: 8px 6px; border-bottom: 1px solid #e2e8f0; }
+  td { padding: 8px 6px; border-bottom: 1px solid #f1f5f9; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; }
+  .b-student { background: #dbeafe; color: #1d4ed8; }
+  .b-teacher { background: #dcfce7; color: #15803d; }
+  .b-admin { background: #fef3c7; color: #b45309; }
+  .empty { color: #94a3b8; text-align: center; padding: 24px 0; font-size: 13px; }
+  #gate { max-width: 420px; margin: 80px auto; text-align: center; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #1e293b; color: #fff; padding: 8px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .3s; z-index: 99; }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
+  .section-title { font-size: 13px; color: #475569; margin: 14px 0 8px; font-weight: 600; }
+</style>
+  <link rel="stylesheet" href="./responsive.css">
+</head>
+<body>
+<div id="gate" class="card" style="display:none">
+  <h2 style="justify-content:center">班级管理</h2>
+  <p id="gateMsg" style="color:#64748b;font-size:14px;margin:12px 0 18px"></p>
+  <a href="/" style="color:#2563eb;font-size:14px">← 返回主站</a>
+</div>
+<div id="app" class="container" style="display:none">
+  <h1>班级管理</h1>
+  <p class="sub">认知图谱学习平台 · 当前管理员：<span id="who"></span> · <a href="/" style="color:#2563eb">返回主站</a></p>
+  <div class="layout">
+    <div class="card">
+      <h2>班级列表</h2>
+      <div class="toolbar"><input type="text" id="newCls" placeholder="新班级名称，如：计算机2301班"><button class="btn btn-primary" onclick="createClass()">建班</button></div>
+      <div id="clsList"></div>
+    </div>
+    <div>
+      <div class="card" id="studentsCard" style="display:none">
+        <h2><span id="curClsName"></span><span class="cls-count" id="curClsCount"></span></h2>
+        <div id="stuTable"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>未分班学生</h2>
+        <div class="toolbar"><input type="text" id="search" placeholder="搜索用户名/姓名..." oninput="renderUnassigned()"></div>
+        <div id="unTable"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const TOKEN = localStorage.getItem('cognitive_map_jwt_token');
+let AUTH = null;
+try { AUTH = JSON.parse(localStorage.getItem('cognitive_map_auth_user') || 'null'); } catch (e) {}
+
+function toast(msg, ok) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.background = ok === false ? '#dc2626' : '#1e293b'; t.style.opacity = 1;
+  setTimeout(() => t.style.opacity = 0, 2200);
+}
+
+async function api(path, opts) {
+  const r = await fetch('/api' + path, Object.assign({}, opts, {
+    headers: Object.assign({ 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN }, (opts && opts.headers) || {})
+  }));
+  if (r.status === 401 || r.status === 403) { showGate(r.status === 401 ? '登录已过期，请重新登录主站后再来本页' : '只有管理员可以访问班级管理'); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || ('请求失败 ' + r.status), false); throw new Error(j.error || r.status); }
+  return j;
+}
+
+function showGate(msg) {
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('gate').style.display = 'block';
+  document.getElementById('gateMsg').textContent = msg;
+}
+
+let classes = [], allUsers = [], currentClass = null;
+
+async function loadAll() {
+  [classes, allUsers] = await Promise.all([api('/classes'), api('/users')]);
+  renderClasses(); renderUnassigned();
+}
+
+function renderClasses() {
+  const el = document.getElementById('clsList');
+  if (!classes.length) { el.innerHTML = '<div class="empty">还没有班级，先建一个</div>'; return; }
+  el.innerHTML = classes.map(c =>
+    '<div class="cls-item' + (currentClass && currentClass.id === c.id ? ' active' : '') + '" onclick="selectClass(\'' + c.id + '\')">' +
+      '<div><div class="cls-name">' + esc(c.name) + '</div><div class="cls-count">' + c.studentCount + ' 名学生</div></div>' +
+      '<div class="cls-ops" onclick="event.stopPropagation()">' +
+        '<button class="btn btn-sm" style="background:#eff6ff;color:#2563eb" onclick="renameClass(\'' + c.id + '\')">改名</button>' +
+        '<button class="btn btn-sm btn-danger" onclick="delClass(\'' + c.id + '\')">删除</button>' +
+      '</div></div>').join('');
+}
+
+async function selectClass(id) {
+  currentClass = classes.find(c => c.id === id);
+  renderClasses();
+  document.getElementById('studentsCard').style.display = 'block';
+  document.getElementById('curClsName').textContent = currentClass.name;
+  const students = await api('/classes/' + id + '/students');
+  document.getElementById('curClsCount').textContent = '（' + students.length + ' 人）';
+  document.getElementById('stuTable').innerHTML = students.length ? '<table><tr><th>用户名</th><th>姓名</th><th>角色</th><th>已学课程数</th><th></th></tr>' +
+    students.map(s => '<tr><td>' + esc(s.username || '-') + '</td><td>' + esc(s.name) + '</td><td>' + roleBadge(s.role) + '</td><td>' + s.progressCount + '</td>' +
+      '<td><button class="btn btn-sm btn-danger" onclick="removeStudent(\'' + s.id + '\')">移出</button></td></tr>').join('') + '</table>'
+    : '<div class="empty">这个班还没有学生，从下方"未分班学生"分入</div>';
+}
+
+function renderUnassigned() {
+  const q = (document.getElementById('search').value || '').trim().toLowerCase();
+  const pool = allUsers.filter(u => !u.isAnonymous && !u.classId && (!q || (u.username || '').toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q)));
+  document.getElementById('unTable').innerHTML = pool.length ? '<table><tr><th>用户名</th><th>姓名</th><th>角色</th><th></th></tr>' +
+    pool.map(u => '<tr><td>' + esc(u.username || '-') + '</td><td>' + esc(u.name) + '</td><td>' + roleBadge(u.role) + '</td>' +
+      '<td>' + (currentClass ? '<button class="btn btn-sm btn-primary" onclick="assignStudent(\'' + u.id + '\')">分入 ' + esc(currentClass.name) + '</button>' : '<span class="cls-count">先在左侧选择班级</span>') + '</td></tr>').join('') + '</table>'
+    : '<div class="empty">没有待分班的用户</div>';
+}
+
+function roleBadge(role) {
+  const m = { student: ['b-student', '学生'], teacher: ['b-teacher', '教师'], admin: ['b-admin', '管理员'] };
+  const c = m[role] || ['b-student', role];
+  return '<span class="badge ' + c[0] + '">' + c[1] + '</span>';
+}
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function createClass() {
+  const name = document.getElementById('newCls').value.trim();
+  if (!name) return toast('请输入班级名称', false);
+  await api('/classes', { method: 'POST', body: JSON.stringify({ name }) });
+  document.getElementById('newCls').value = '';
+  toast('班级已创建'); loadAll();
+}
+async function renameClass(id) {
+  const c = classes.find(x => x.id === id);
+  const name = prompt('新的班级名称：', c.name);
+  if (!name || name.trim() === c.name) return;
+  await api('/classes/' + id, { method: 'PUT', body: JSON.stringify({ name }) });
+  toast('已改名'); loadAll();
+}
+async function delClass(id) {
+  const c = classes.find(x => x.id === id);
+  if (!confirm('确定删除班级「' + c.name + '」？（班内须无学生）')) return;
+  await api('/classes/' + id, { method: 'DELETE' });
+  if (currentClass && currentClass.id === id) { currentClass = null; document.getElementById('studentsCard').style.display = 'none'; }
+  toast('已删除'); loadAll();
+}
+async function assignStudent(userId) {
+  await api('/classes/' + currentClass.id + '/students', { method: 'POST', body: JSON.stringify({ userId }) });
+  toast('已分入'); loadAll(); selectClass(currentClass.id);
+}
+async function removeStudent(userId) {
+  await api('/classes/' + currentClass.id + '/students/' + userId, { method: 'DELETE' });
+  toast('已移出'); loadAll(); selectClass(currentClass.id);
+}
+
+(function init() {
+  if (!TOKEN || !AUTH) return showGate('请先在主站登录管理员账号，再打开本页');
+  if (AUTH.role !== 'admin') return showGate('当前登录的是' + (AUTH.role === 'teacher' ? '教师' : '学生') + '账号，班级管理仅限管理员');
+  document.getElementById('who').textContent = AUTH.name || AUTH.username;
+  document.getElementById('app').style.display = 'block';
+  loadAll().catch(() => {});
+})();
+</script>
+</body>
+</html>
