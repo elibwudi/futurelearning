@@ -3,6 +3,7 @@ import { generateGraphFromText, generateLessonContent, generateQuizSession } fro
 import { extractTextFromPdf } from '../services/pdfService';
 import { saveCourse } from '../services/storageService';
 import ForceGraph from './ForceGraph';
+import TextbookImportPanel from './TextbookImportPanel';
 import { KnowledgeGraphData, Course, GraphNode, GraphEdge, User } from '../types';
 import {
   Bot,
@@ -33,14 +34,15 @@ interface CourseCreatorProps {
 
 type TabMode = 'SOURCE' | 'EDITOR';
 type EditorTab = 'NODES' | 'EDGES';
-type GenerationMode = 'AUTO' | 'MANUAL';
+// TEXTBOOK：教材全书解析（服务器后台），AUTO：按粘贴文本快速生成（只分析开头部分），MANUAL：手工导入 JSON
+type GenerationMode = 'TEXTBOOK' | 'AUTO' | 'MANUAL';
 
 const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUser, onBack, onSave }) => {
   const [activeTab, setActiveTab] = useState<TabMode>('SOURCE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [inputText, setInputText] = useState('');
-  const [genMode, setGenMode] = useState<GenerationMode>('AUTO');
+  const [genMode, setGenMode] = useState<GenerationMode>(initialCourse ? 'AUTO' : 'TEXTBOOK');
   const [manualJson, setManualJson] = useState('');
   const [graphData, setGraphData] = useState<KnowledgeGraphData>({
     nodes: [],
@@ -469,6 +471,7 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                 </div>
               </div>
               <hr className="border-slate-200" />
+              {genMode !== 'TEXTBOOK' && (<>
               <div className="space-y-2 flex-col flex h-48 shrink-0">
                 <div className="flex justify-between items-center">
                   <label className="block text-sm font-medium text-slate-700">教材内容 (AI 教学基础)</label>
@@ -507,15 +510,24 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                 />
               </div>
               <hr className="border-slate-200" />
+              </>)}
               <div className="flex-1 flex flex-col">
-                <label className="block text-sm font-medium text-slate-700 mb-3">图谱生成方式</label>
+                <label className="block text-sm font-medium text-slate-700 mb-3">课程生成方式</label>
                 <div className="flex p-1 bg-slate-200 rounded-lg mb-4">
+                  <button
+                    onClick={() => setGenMode('TEXTBOOK')}
+                    className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-1 transition-all ${genMode === 'TEXTBOOK' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                    title="服务器通读整本教材，生成知识图谱、讲义和题库（推荐）"
+                  >
+                    <Sparkles size={16} />
+                    {' 教材全书解析'}
+                  </button>
                   <button
                     onClick={() => setGenMode('AUTO')}
                     className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${genMode === 'AUTO' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                   >
                     <Bot size={16} />
-                    {' AI 自动生成'}
+                    {' 文本快速生成'}
                   </button>
                   <button
                     onClick={() => setGenMode('MANUAL')}
@@ -525,10 +537,12 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                     {' 手工导入 JSON'}
                   </button>
                 </div>
-                {genMode === 'AUTO' ? (
+                {genMode === 'TEXTBOOK' ? (
+                  <TextbookImportPanel title={title} />
+                ) : genMode === 'AUTO' ? (
                   <div className="flex-1 flex flex-col justify-end">
                     <p className="text-xs text-slate-500 mb-4 bg-blue-50 p-3 rounded border border-blue-100">
-                      系统将使用当前配置的 AI 模型分析上述教材文本并构建图谱。
+                      系统将使用当前配置的 AI 模型分析上述文本的开头部分（约 1.2 万字）并构建图谱，适合较短的材料。整本教材请用“教材全书解析”。
                     </p>
                     <button
                       onClick={handleGenerateGraph}
