@@ -90,7 +90,7 @@ ${secList}`, `你是资深的课程架构师，熟悉《${COURSE}》课程教学
     const author = authorId;
     const fullText = sections.map(x => `--- 第${x.chapter}章 ${x.code} ${x.title} ---\n${x.text}`).join('\n');
     await db.query(`INSERT INTO courses (id,title,description,"rawText","graphData",status,"authorId","createdAt") VALUES ($1,$2,$3,$4,$5,'hidden',$6,now())`,
-      [newId, `${COURSE}（教材版）`, PDF ? `依照《${BOOK.title}》（PDF 教材，教师导入）全书生成，讲义含教材插图，题目可追溯教材页码。审核通过前仅教师可见。` : `依照《${BOOK.title}》（${SITE}）全书生成，讲义含教材插图，题目可追溯教材小节。审核通过前仅教师可见。`, fullText, graph, author]);
+      [newId, `${COURSE}（教材版）`, PDF ? `依照《${BOOK.title}》（PDF 教材，教师导入）全书生成，讲义含教材插图，题目可追溯教材页码。` : `依照《${BOOK.title}》（${SITE}）全书生成，讲义含教材插图，题目可追溯教材小节。`, fullText, graph, author]);
     const up = `INSERT INTO content_cache ("courseId","nodeId",type,data,"createdAt") VALUES ($1,'__course__',$2,$3,now())
                 ON CONFLICT ("courseId","nodeId",type) DO UPDATE SET data=EXCLUDED.data`;
     await db.query(up, [newId, 'textbook_map', JSON.stringify(map)]);
