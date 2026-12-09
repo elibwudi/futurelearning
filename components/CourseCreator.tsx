@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { generateGraphFromText, generateLessonContent, generateQuizSession } from '../services/geminiService';
+import { generateLessonContent, generateQuizSession } from '../services/geminiService';
 import { extractTextFromPdf } from '../services/pdfService';
 import { saveCourse } from '../services/storageService';
 import ForceGraph from './ForceGraph';
@@ -34,15 +34,15 @@ interface CourseCreatorProps {
 
 type TabMode = 'SOURCE' | 'EDITOR';
 type EditorTab = 'NODES' | 'EDGES';
-// TEXTBOOK：教材全书解析（服务器后台），AUTO：按粘贴文本快速生成（只分析开头部分），MANUAL：手工导入 JSON
-type GenerationMode = 'TEXTBOOK' | 'AUTO' | 'MANUAL';
+// TEXTBOOK：教材全书解析（服务器后台）；MANUAL：手工导入 JSON。原“AI 自动生成”（只分析文本开头部分）已于 2026-12-09 停用
+type GenerationMode = 'TEXTBOOK' | 'MANUAL';
 
 const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUser, onBack, onSave }) => {
   const [activeTab, setActiveTab] = useState<TabMode>('SOURCE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [inputText, setInputText] = useState('');
-  const [genMode, setGenMode] = useState<GenerationMode>(initialCourse ? 'AUTO' : 'TEXTBOOK');
+  const [genMode, setGenMode] = useState<GenerationMode>(initialCourse ? 'MANUAL' : 'TEXTBOOK');
   const [manualJson, setManualJson] = useState('');
   const [graphData, setGraphData] = useState<KnowledgeGraphData>({
     nodes: [],
@@ -96,28 +96,6 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
       setIsExtracting(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
-      }
-    }
-  };
-
-  const handleGenerateGraph = async () => {
-    if (inputText.trim()) {
-      setLoading(true);
-      try {
-        const data = await generateGraphFromText(inputText);
-        setGraphData(data);
-        setActiveTab('EDITOR');
-      } catch (error) {
-        console.error(error);
-        const msg = error.message || '未知错误';
-        alert(`生成图谱失败: ${msg}
-
-可能原因：
-1. API Key 未配置或无效。
-2. 网络连接问题（Google API 无法访问）。
-3. 文本过长导致超时。`);
-      } finally {
-        setLoading(false);
       }
     }
   };
@@ -523,13 +501,6 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                     {' 教材全书解析'}
                   </button>
                   <button
-                    onClick={() => setGenMode('AUTO')}
-                    className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${genMode === 'AUTO' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                  >
-                    <Bot size={16} />
-                    {' 文本快速生成'}
-                  </button>
-                  <button
                     onClick={() => setGenMode('MANUAL')}
                     className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${genMode === 'MANUAL' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                   >
@@ -539,29 +510,6 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                 </div>
                 {genMode === 'TEXTBOOK' ? (
                   <TextbookImportPanel title={title} />
-                ) : genMode === 'AUTO' ? (
-                  <div className="flex-1 flex flex-col justify-end">
-                    <p className="text-xs text-slate-500 mb-4 bg-blue-50 p-3 rounded border border-blue-100">
-                      系统将使用当前配置的 AI 模型分析上述文本的开头部分（约 1.2 万字）并构建图谱，适合较短的材料。整本教材请用“教材全书解析”。
-                    </p>
-                    <button
-                      onClick={handleGenerateGraph}
-                      disabled={loading || isExtracting || !inputText}
-                      className={`w-full py-3 rounded-lg flex items-center justify-center gap-2 font-semibold transition-all shadow-md ${loading ? 'bg-slate-100 text-slate-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
-                    >
-                      {loading ? (
-                        <>
-                          <Loader2 size={18} className="animate-spin" />
-                          {' AI 正在分析...'}
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles size={18} />
-                          {' 一键生成预览'}
-                        </>
-                      )}
-                    </button>
-                  </div>
                 ) : (
                   <div className="flex-1 flex flex-col gap-3">
                     <div className="flex justify-between items-center">
