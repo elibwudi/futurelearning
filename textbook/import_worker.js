@@ -33,6 +33,13 @@ function run(cmd, args, opts = {}) {
 const du = (dir) => { let n = 0; const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else n += fs.statSync(f).size; } }; walk(dir); return n; };
 const cp = (src, dst) => { fs.mkdirSync(dst, { recursive: true }); for (const e of fs.readdirSync(src, { withFileTypes: true })) { const s = path.join(src, e.name), d = path.join(dst, e.name); if (e.isDirectory()) cp(s, d); else if (!e.name.endsWith('.md')) fs.copyFileSync(s, d); } };
 
+// 大模型接口的常见错误，换成老师看得懂的提示
+function aiError(out) {
+  if (/HTTP 402|Insufficient Balance|insufficient_balance/i.test(out)) return '大模型账户余额不足（DeepSeek 返回 402）。请管理员充值，或在“系统设置”中更换模型/API Key 后重试。';
+  if (/HTTP 401|Authentication|invalid api key|invalid_api_key/i.test(out)) return '大模型 API Key 无效或已过期。请管理员在“系统设置”中更新 API Key 后重试。';
+  if (/HTTP 429|rate limit/i.test(out)) return '大模型接口调用过于频繁，请稍后重试。';
+  return null;
+}
 async function fail(status, message) { await upd({ status, message }); log(`${status}: ${message}`); await db.end(); process.exit(0); }
 
 async function main() {
@@ -60,7 +67,7 @@ async function main() {
     const env = { SITE: meta.siteUrl || '', COURSE_TITLE: c.title.replace(/（教材版）$/, '') };
     await upd({ stage: '为新增知识点对应教材', progress: 5 });
     const r = await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, 'x', 'map'], { env, timeout: 900000 });
-    if (r.code !== 0) return fail('failed', '知识点与教材对应失败，请稍后重试。');
+    if (r.code !== 0) return fail('failed', aiError(r.out) || '知识点与教材对应失败，请稍后重试。');
     await generateContent(cid, dataDir, job.user_id, env, job.source !== 'all', 10);
     await db.end(); return;
   }
@@ -116,7 +123,7 @@ async function main() {
   await upd({ stage: '构建知识图谱', progress: 20 });
   const env = { SITE: site, COURSE_TITLE: title };
   r = await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, tok, 'graph'], { env, timeout: 900000 });
-  if (r.code !== 0) return fail('failed', '知识图谱构建失败，请稍后重试。');
+  if (r.code !== 0) return fail('failed', aiError(r.out) || '知识图谱构建失败，请稍后重试。');
   await upd({ course_id: cid, data_dir: dataDir });
   const nodes = (await db.query('SELECT jsonb_array_length("graphData"->\'nodes\') n FROM courses WHERE id=$1', [cid])).rows[0].n;
   if (job.mode === 'graph') {   // 只生成图谱：交给教师修剪，之后在“创建新课程”页点“一键生成全课内容”
