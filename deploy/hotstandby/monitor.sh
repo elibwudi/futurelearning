@@ -5,7 +5,7 @@ REC=$(docker exec fl1202-standby-pg psql -U fl_app -d fl1202 -p 5434 -h 127.0.0.
 read INREC RECV LAG <<< "$REC"
 FS=$(cat $H/files-sync.status 2>/dev/null); FT=${FS%% *}; FRC=${FS##* }; FAGE=$(( $(date +%s) - ${FT:-0} ))
 APP=$(systemctl is-active fl1202-standby); TUN=$(systemctl is-active fl1202-pg-tunnel)
-HTTP=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/health)
+HTTP=$(curl -sk -o /dev/null -w "%{http_code}" https://127.0.0.1:15500/api/health)
 LVL=OK
 [ "$RECV" != "streaming" ] && LVL=WARN
 [ "$FAGE" -gt 3600 ] && LVL=WARN

@@ -10,6 +10,6 @@ docker exec -u postgres fl1202-standby-pg pg_ctl promote -D /var/lib/postgresql/
 sleep 3
 docker exec fl1202-standby-pg psql -U fl_app -d fl1202 -p 5434 -h 127.0.0.1 -tAc "select pg_is_in_recovery()"
 systemctl restart fl1202-standby
-sleep 3; curl -s http://127.0.0.1/api/health; echo
+sleep 3; curl -sk https://127.0.0.1:15500/api/health; echo
 echo "$(date "+%F %T") 已切换为主用（FAILOVER）" >> /home/ougz/hotstandby/logs/monitor.log
-echo "已切换。访问 http://172.31.1.170/ 。正式站恢复后，需要以本机数据为准重新同步回去，不要直接再开正式站写入。"
+echo "已切换。访问 https://172.31.1.170:15500/ 。正式站恢复后，需要以本机数据为准重新同步回去，不要直接再开正式站写入。"
