@@ -9,5 +9,5 @@ else
   echo "$(date "+%F %T") 冷备份失败" >> $H/logs/cold-backup.log; rm -f $H/dumps/fl1202-$D.dump.part
 fi
 find $H/dumps -name "fl1202-*.dump" -mtime +14 -delete
-rsync -a --partial --bwlimit=${BW:-300} -e "ssh -i /home/ougz/.ssh/fl1202_backup -o BatchMode=yes -o ServerAliveInterval=30" \
-  root@8.163.117.26:backups/ $H/prod-backups/ && echo "$(date "+%F %T") 发布前备份目录已同步" >> $H/logs/cold-backup.log
+rsync -a --partial --bwlimit=${BW:-0} -e "ssh -i /home/ougz/.ssh/fl1202_backup -o BatchMode=yes -o ServerAliveInterval=30" \
+  root@8.163.117.26:opt/fl1202/backups/ $H/prod-backups/ && echo "$(date "+%F %T") 发布前备份目录已同步" >> $H/logs/cold-backup.log
