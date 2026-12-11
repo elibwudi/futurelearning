@@ -26,6 +26,7 @@ http.createServer((req, res) => {
   if (u.startsWith('/sims/')) { const f = path.join(SIMS, u.slice(6)); if (fs.existsSync(f)) { res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'text/plain' }); return fs.createReadStream(f).pipe(res); } }
   if (u.startsWith('/api/')) {
     if (u === '/api/health') return json({ status: 'ok' });
+    if (u === '/api/auth/me') { try { const t = (req.headers.authorization || '').split(' ')[1]; const pl = JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()); if (pl.stale) return json({ error: 'bad token' }, 403); return json({ user: { id: pl.id, username: pl.id, name: pl.name, role: pl.role, isAnonymous: false } }); } catch (e) { return json({ error: 'bad' }, 403); } }
     if (u === '/api/courses' && req.method === 'GET') return json(courses);
     if (u === '/api/courses' && req.method === 'POST') return body().then(() => json({ message: 'Saved' }));
     let m = u.match(/^\/api\/courses\/(c\d)$/); if (m) return json({ ...courses.find(c => c.id === m[1]), hasPermission: m[1] !== 'c2', permissionLevel: m[1] !== 'c2' ? 'owner' : null });

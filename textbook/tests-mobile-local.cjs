@@ -3,11 +3,12 @@ const { chromium } = require('./pw/node_modules/playwright-core');
 const EXE = 'C:/Users/admin/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe';
 const out = process.argv[2]; const fs = require('fs'); fs.mkdirSync(out, { recursive: true });
 const B = 'http://127.0.0.1:4181';
+const fakeJwt = (u, extra = {}) => 'x.' + Buffer.from(JSON.stringify({ ...u, exp: Math.floor(Date.now() / 1000) + 3600, ...extra })).toString('base64url') + '.sig';
 const user = (role) => ({ id: role === 'student' ? 'u_stu' : role === 'teacher' ? 'u_teacher' : 'u_admin', username: role, name: role === 'student' ? '张同学' : role === 'teacher' ? '王老师' : '管理员', role, isAnonymous: false });
 let pass = 0, fail = 0; const ok = (n, c, d) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : ' -> ' + String(JSON.stringify(d)).slice(0, 160))); };
 async function open(browser, vp, role) {
   const ctx = await browser.newContext({ viewport: vp, isMobile: vp.width < 768, hasTouch: vp.width < 768 });
-  await ctx.addInitScript((u) => { localStorage.setItem('cognitive_map_auth_user', JSON.stringify(u)); localStorage.setItem('cognitive_map_jwt_token', 'preview'); }, user(role));
+  await ctx.addInitScript((u) => { localStorage.setItem('cognitive_map_auth_user', JSON.stringify(u)); localStorage.setItem('cognitive_map_jwt_token', u.__t); }, { ...user(role), __t: fakeJwt(user(role)) });
   const p = await ctx.newPage(); p.on('dialog', d => d.accept()); return { ctx, p };
 }
 const noOverflow = (p) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
@@ -85,8 +86,9 @@ async function clickNode(p, label) {
   clickable = true; await p.locator('button:has-text("测验")').first().click({ timeout: 3000 }).catch(() => { clickable = false; });
   ok('教师在手机上也能点到“测验”页签（编辑按钮不再遮挡）', clickable);
   await p.goto(B + '/'); await p.waitForTimeout(1200);
-  await p.locator('text=发布新课程').first().click().catch(() => {}); await p.waitForTimeout(800);
-  ok('手机：创建新课程显示“请在电脑端操作”', await p.locator('text=请在电脑端操作').count() > 0);
+  ok('手机：老师登录后也按学生界面显示（无“发布新课程”等管理入口）', await p.locator('text=发布新课程').count() === 0 && await p.locator('text=退出管理').count() === 0);
+  await p.locator('button:has-text("个人中心")').first().click().catch(() => {}); await p.waitForTimeout(800);
+  ok('手机：老师点个人中心显示“请在电脑端操作”', await p.locator('text=请在电脑端操作').count() > 0);
   await p.screenshot({ path: `${out}/phone-7-creator-notice.png` });
   await p.locator('button:has-text("返回")').first().click().catch(() => {}); await p.waitForTimeout(800);
   ok('提示页“返回”回到课程列表', await p.locator('text=课程列表').count() > 0);

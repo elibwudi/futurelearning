@@ -15,7 +15,7 @@ import {
   toggleCourseVisibility,
 } from './services/storageService';
 import { getSettings } from './services/geminiService';
-import { getCurrentUser, logout } from './services/authService';
+import { getCurrentUser, logout, validateSession } from './services/authService';
 import { User, Course } from './types';
 import { AlertTriangle, RefreshCw, Settings, Lock, X } from 'lucide-react';
 
@@ -47,7 +47,7 @@ const App: React.FC = () => {
       }, 5000);
       try {
         await initDB();
-        const loggedInUser = getCurrentUser();
+        const loggedInUser = await validateSession();
         if (loggedInUser) {
           console.log('Found Logged In User:', loggedInUser);
           setCurrentUser(loggedInUser);
@@ -310,6 +310,10 @@ const App: React.FC = () => {
     );
   if (!currentUser) return <div>Failed to load identity.</div>;
   const isTeacher = currentUser.role === 'teacher' || currentUser.role === 'admin';
+  // 手机只做学生学习（2026-12-11）：即使已登录老师/管理员，手机上也按学生界面显示，
+  // 不出现管理按钮，课程列表不显示隐藏课程
+  const viewUser: User = isMobile && isTeacher ? { ...currentUser, role: 'student' } : currentUser;
+  const viewCourses = isMobile ? courses.filter((c) => c.status !== 'hidden') : courses;
 
   return (
     <>
@@ -425,7 +429,7 @@ const App: React.FC = () => {
       ) : view === 'LEARN_COURSE' && activeCourse ? (
         <CourseLearner
           course={activeCourse}
-          currentUser={currentUser}
+          currentUser={viewUser}
           onExit={() => {
             setActiveCourse(null);
             setView('DASHBOARD');
@@ -433,8 +437,8 @@ const App: React.FC = () => {
         />
       ) : (
         <Dashboard
-          courses={courses}
-          currentUser={currentUser}
+          courses={viewCourses}
+          currentUser={viewUser}
           onSelectCourse={handleSelectCourse}
           onCreateCourse={handleCreateCourse}
           onEditCourse={handleEditCourse}
