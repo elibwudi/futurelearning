@@ -1,0 +1,7 @@
+[Unit]
+Description=fl1202 hot standby timer: daily cold backup
+[Timer]
+OnCalendar=*-*-* 01:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target

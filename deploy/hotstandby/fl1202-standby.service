@@ -1,0 +1,11 @@
+[Unit]
+Description=fl1202 hot standby platform (read-only replica of 8.163.117.26, port 3008)
+After=network.target docker.service
+[Service]
+User=ougz
+WorkingDirectory=/opt/fl1202/server
+ExecStart=/home/ougz/node-v20/bin/node server.js
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

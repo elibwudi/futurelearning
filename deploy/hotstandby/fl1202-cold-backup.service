@@ -1,0 +1,6 @@
+[Unit]
+Description=fl1202 hot standby: daily cold backup
+[Service]
+Type=oneshot
+User=ougz
+ExecStart=/home/ougz/hotstandby/scripts/cold-backup.sh

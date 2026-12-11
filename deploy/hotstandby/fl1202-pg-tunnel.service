@@ -1,0 +1,11 @@
+[Unit]
+Description=fl1202 hot standby: SSH tunnel to production PostgreSQL (8.163.117.26 127.0.0.1:5433 -> local 15433)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ougz
+ExecStart=/usr/bin/ssh -N -i /home/ougz/.ssh/fl1202_backup -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:15433:127.0.0.1:5433 root@8.163.117.26
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

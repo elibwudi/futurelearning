@@ -1,0 +1,7 @@
+[Unit]
+Description=fl1202 hot standby timer: status monitor every 10 min
+[Timer]
+OnCalendar=*:5/10
+Persistent=true
+[Install]
+WantedBy=timers.target
