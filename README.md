@@ -1,8 +1,11 @@
 # 认知图谱学习平台 - 系统功能说明书
 
-**版本**: 1.0
-**更新日期**: 2025-12-24
+**版本**: 2.0
+**更新日期**: 2026-12-11
 **系统名称**: 认知图谱学习平台 (Cognitive Map Learning Platform)
+
+> 本说明书描述 2026-12-11 正式上线的功能。逐次改动、线上文件哈希、备份与回退方法见
+> [docs/运维发布记录-2026-12-08至12-11.md](docs/运维发布记录-2026-12-08至12-11.md)；教材生成脚本见 [textbook/README.md](textbook/README.md)。
 
 ---
 
@@ -25,23 +28,24 @@
 
 ### 产品定位
 
-认知图谱学习平台是一个基于AI驱动的智能教学系统，通过知识图谱可视化和自适应学习路径，为学生提供个性化的学习体验。
+认知图谱学习平台是一个以教材为依据、AI 辅助生成的教学系统：教师上传教材（文字版 PDF 或开源教材仓库），平台通读整本教材构建知识图谱，教师按教学对象修剪图谱后，平台依据对应的教材原文为每个知识点生成讲义（含教材插图、交互动画）和过关题库；学生沿知识图谱逐点学习、测验过关、解锁后续知识点。
 
 ### 核心特性
 
-- **AI自动生成**: 从PDF教材自动生成知识图谱
-- **可视化学习路径**: 基于D3.js的交互式知识图谱展示
-- **智能教学**: AI生成讲义、题库和实时答疑
-- **自适应学习**: 根据测验结果自动调整学习路径
-- **多角色协作**: 支持管理员、教师、学生三种角色
-- **权限管理**: 精细化的课程权限控制
+- **教材全书解析**: 通读整本教材，识别章节、插图，构建知识图谱
+- **教师修剪图谱**: 按教学对象增删、修改知识点和先修关系
+- **贴合教材的内容生成**: 讲义和题目依据对应的教材原文生成，保留教材插图和交互动画
+- **出处可追溯**: 每道题标注教材页码或小节，仅教师可见，供审核使用
+- **教材审核**: 教师逐知识点审核讲义与题库，留存审核记录
+- **可视化学习路径**: 基于 D3.js 的交互式知识图谱，先修关系锁定/解锁
+- **自适应学习**: 测验未通过进入补习，通过后解锁后续知识点
+- **多端一致**: 电脑和手机共用同一套前端和后台，学习进度按知识点合并
+- **多角色协作**: 管理员、教师（课程负责人 / 团队成员）、学生
 
 ### 应用场景
 
-- 在线教育平台
-- 企业培训系统
-- 知识库管理
-- 个性化学习辅导
+- 高校专业基础课、专业核心课、拓展课的课程建设与自主学习
+- 教材配套的过关练习与学习辅导
 
 ---
 
@@ -53,50 +57,58 @@
 graph TB
     subgraph "前端层 Frontend"
         A[React应用<br/>Vite + TypeScript]
-        A1[组件层<br/>10个核心组件]
-        A2[服务层<br/>5个服务模块]
-        A3[状态管理<br/>React Hooks]
+        A1[组件层<br/>15个组件]
+        A2[服务层<br/>4个服务模块]
+        A3[独立页面<br/>教材审核/教材导入/班级管理]
     end
-  
+
     subgraph "后端层 Backend"
-        B[Node.js服务器<br/>Express + PostgreSQL]
+        B[Node.js服务器<br/>Express + Prisma]
         B1[API路由层<br/>RESTful API]
         B2[认证中间件<br/>JWT Token]
         B3[AI代理层<br/>多模型支持]
+        B4[教材导入后台任务<br/>import_worker]
     end
-  
+
+    subgraph "教材处理 textbook/"
+        E1[PDF解析<br/>PyMuPDF]
+        E2[教材仓库解析<br/>mkdocs Markdown]
+        E3[图谱与内容生成]
+    end
+
     subgraph "数据层 Data"
-        C[(PostgreSQL数据库)]
-        C1[用户表]
-        C2[课程表]
-        C3[进度表]
-        C4[权限表]
-        C5[设置表]
-        C6[内容缓存表]
+        C[(PostgreSQL 16)]
+        C1[用户/班级]
+        C2[课程/权限]
+        C3[学习进度]
+        C4[内容缓存]
+        C5[审核记录/导入任务]
+        F[/uploads<br/>视频、图片、教材插图与动画/]
     end
-  
+
     subgraph "AI服务层"
-        D[AI模型]
-        D1[DeepSeek]
-        D2[智谱AI]
-        D3[Qwen]
-        D4[Gemini]
-        D5[Ollama本地]
+        D[大模型<br/>当前使用 DeepSeek]
     end
-  
+
     A --> B
     B --> C
+    B --> F
     B --> D
+    B4 --> E1
+    B4 --> E2
+    B4 --> E3
+    E3 --> D
 ```
 
 ### 技术架构分层
 
-| 层级             | 技术栈                 | 职责                         |
-| ---------------- | ---------------------- | ---------------------------- |
-| **展示层** | React 19 + TypeScript  | UI渲染、用户交互             |
-| **业务层** | Express.js + Node.js   | 业务逻辑、API服务            |
-| **数据层** | PostgreSQL 16 + Prisma | 数据持久化与高性能关系型查询 |
-| **AI层**   | 多模型集成             | 内容生成、智能问答           |
+| 层级             | 技术栈                         | 职责                               |
+| ---------------- | ------------------------------ | ---------------------------------- |
+| **展示层** | React 19 + TypeScript          | UI渲染、用户交互、电脑/手机适配    |
+| **业务层** | Express.js + Node.js           | 业务逻辑、API服务、权限校验        |
+| **教材处理** | Python (PyMuPDF) + Node.js 脚本 | 教材解析、图谱与内容生成            |
+| **数据层** | PostgreSQL 16 + Prisma         | 数据持久化                         |
+| **AI层**   | 多模型集成（当前 DeepSeek）     | 内容生成、智能问答                 |
 
 ---
 
@@ -109,72 +121,103 @@ graph TB
 - 用户注册与登录
 - JWT Token认证
 - 角色权限验证
-- 会话管理
+- 登录状态校验
 
 **核心组件**:
 
 - `AuthModal.tsx` - 登录/注册界面
+- `ChangePassword.tsx` - 修改密码
 - `authService.ts` - 认证服务
 
 **关键功能**:
 
-- ✅ 匿名用户自动创建
-- ✅ 注册时数据迁移
+- ✅ 未登录访客可浏览公开课程（匿名身份）
+- ✅ 注册时匿名学习记录迁移到新账户（只接受匿名身份迁移）
 - ✅ 24小时Token有效期
 - ✅ 密码PBKDF2加密
+- ✅ 启动时向后台校验登录状态（`/api/auth/me`）：令牌过期或无效即清除本地登录信息，按访客显示，避免“显示已登录、实际未登录”
 
 ---
 
-### 2. 课程管理模块
+### 2. 课程管理与教材建课模块
 
 **功能说明**:
 
-- 课程创建与编辑
-- 知识图谱设计
-- 课程发布管理
-- 课程可见性控制
+- 依据教材建课（教材全书解析）
+- 知识图谱修剪
+- 一键生成全课内容
+- 手工导入 JSON
+- 课程发布与可见性控制
 
 **核心组件**:
 
 - `Dashboard.tsx` - 课程列表展示
-- `CourseCreator.tsx` - 课程创建/编辑器
-- `ForceGraph.tsx` - 知识图谱可视化
+- `CourseCreator.tsx` - 创建新课程 / 编辑课程
+- `TextbookImportPanel.tsx` - 教材全书解析面板
+- `ForceGraph.tsx` - 知识图谱可视化与编辑
 
-**创建流程**:
+**创建流程**（“创建新课程”页）:
 
 ```mermaid
 graph LR
-    A[上传PDF/输入文本] --> B[AI生成图谱]
-    B --> C[手动调整节点]
-    C --> D[一键生成全课内容]
-    D --> E[发布课程]
+    A[上传文字版PDF<br/>或填写教材仓库地址] --> B[服务器通读整本教材<br/>构建知识图谱]
+    B --> C[教师修剪图谱<br/>增删知识点/先修关系]
+    C --> D[一键生成全课内容<br/>讲义+题库]
+    D --> E[教材审核页审核]
+    E --> F[发布课程]
 ```
 
 **关键功能**:
 
-- ✅ PDF文本提取
-- ✅ AI自动生成40-45个知识点
-- ✅ 可视化编辑节点和连线
-- ✅ 批量生成讲义和题库
-- ✅ 视频上传到知识点
+- ✅ 文字版 PDF：逐页提取文字，按书签或字号识别章节，提取教材插图和页面预览
+- ✅ 教材仓库（mkdocs 结构的网络教材，如 GitHub 开源教材）：按章节/小节解析，保留插图、Mermaid 示意图和交互动画
+- ✅ 扫描版（图片型）PDF 无法提取文字，提交时拒绝并提示
+- ✅ 图谱生成后由教师修剪，再按修剪后的图谱逐知识点生成内容
+- ✅ 讲义依据该知识点对应的教材原文生成，嵌入教材插图和交互动画
+- ✅ 题目由 AI 依据教材原文生成，标注出处（PDF 为页码，网络教材为小节）
+- ✅ 后台任务执行，前端显示进度；大模型余额不足、Key 无效、限流等失败原因会明确提示
+- ✅ 保留“手工导入 JSON”方式
+- ✅ 可视化编辑节点和连线、视频上传到知识点
+- ⛔ 原“AI 自动生成”（仅凭摘要文字生成图谱和内容）已停用
+
+**教材导入页**（`/import.html`）: 查看本人全部导入任务的状态、进度和失败原因。
 
 ---
 
-### 3. 学习模块
+### 3. 教材审核模块
+
+**功能说明**:
+
+- 教师逐知识点审核 AI 生成的讲义和题库
+- 对照教材原页核对题目出处
+- 记录审核结论
+
+**页面**: `/review.html`（课程列表页左下角“教材审核”按钮，仅教师/管理员可见）
+
+**关键功能**:
+
+- ✅ 每道题显示教材出处（页码或小节）和原文摘录，可打开对应教材原页预览
+- ✅ 审核结论（通过 / 需修改）和意见写入 `content_review` 表，保留审核人和时间，可追溯
+- ✅ 只能审核本人有权限的课程
+- ✅ 出处信息只对教师和管理员返回，学生端接口中不含出处字段
+
+---
+
+### 4. 学习模块
 
 **功能说明**:
 
 - 知识点学习
-- AI讲义生成
+- 教材讲义（含插图、交互动画）
 - 视频学习
-- 实时AI答疑
+- AI导师答疑
 - 测验系统
 
 **核心组件**:
 
 - `CourseLearner.tsx` - 课程学习界面
 - `LearningPanel.tsx` - 学习面板
-- `RichTextEditor.tsx` - 富文本编辑器
+- `RichTextEditor.tsx` - 富文本编辑器（教师编辑讲义）
 
 **学习流程**:
 
@@ -182,7 +225,7 @@ graph LR
 graph TB
     A[选择课程] --> B[查看知识图谱]
     B --> C[点击可学习节点]
-    C --> D[阅读AI讲义]
+    C --> D[阅读讲义<br/>插图/交互动画]
     D --> E{观看视频?}
     E -->|是| F[观看教学视频]
     E -->|否| G[与AI导师对话]
@@ -198,46 +241,69 @@ graph TB
 **关键功能**:
 
 - ✅ 依赖关系锁定
-- ✅ 自动AI讲义生成
+- ✅ 讲义打开时从开头显示
 - ✅ 补习模式重新讲解
-- ✅ 3/3题目全对才通过
-- ✅ 实时AI对话辅导
+- ✅ 3/3题目全对才通过（从题库中抽题）
+- ✅ AI导师对话辅导（需登录）
+- ✅ 学习进度按知识点合并保存（见下）
+
+**学习进度同步**:
+
+- 后台按知识点逐个合并，不再整份覆盖；同一学生在电脑和手机上同时学习，不会互相覆盖
+- 合并规则：同一知识点取更高状态（未解锁 < 可学习 < 学习中 < 补习中 < 已掌握），已掌握不会被回退
+- “学习中”状态写入数据库；页面回到前台时自动刷新进度
 
 ---
 
-### 4. AI内容生成模块
+### 5. 手机端
+
+**定位**: 手机端只做学生学习；管理功能在电脑端完成。电脑和手机使用同一套前端代码和同一个后台，不另外维护手机 App。
+
+**手机上可用**（屏幕宽度小于 768px）:
+
+- ✅ 课程列表、知识图谱（自动缩放到屏幕内）、讲义（插图和动画不超出屏幕）、测验、AI导师、学习进度
+
+**手机上显示“请在电脑端操作”**:
+
+- 创建/编辑课程、课程权限、个人中心与系统设置（含修改密码）、教材审核、教材导入、班级管理
+
+**说明**: 教师或管理员在手机上登录时，按学生界面显示；讲义编辑等教师按钮在手机上隐藏。
+
+---
+
+### 6. AI内容生成模块
 
 **功能说明**:
 
-- 知识图谱生成
-- 讲义内容生成
-- 题库生成
+- 知识图谱生成（教材解析后）
+- 讲义与题库生成（依据教材原文）
+- 补习内容生成
 - 智能答疑
 
 **核心组件**:
 
-- `geminiService.ts` - AI服务集成
+- `geminiService.ts` - 前端 AI 调用（经后台代理）
+- `server/server.js` 中的 `proxyAIRequest` - 多模型代理
+- `textbook/import_generate.js`、`textbook/import_worker.js` - 教材建课生成
 
 **支持的AI模型**:
 
-| 模型       | 提供商   | 用途     |
-| ---------- | -------- | -------- |
-| DeepSeek   | DeepSeek | 通用对话 |
-| GLM-4      | 智谱AI   | 中文理解 |
-| Qwen       | 阿里云   | 快速响应 |
-| Gemini     | Google   | 多模态   |
-| openAI兼容 | 本地部署 | 离线使用 |
+| 模型       | 提供商   | 说明                     |
+| ---------- | -------- | ------------------------ |
+| DeepSeek   | DeepSeek | 当前线上使用             |
+| GLM-4      | 智谱AI   | 可在系统设置中切换       |
+| Qwen       | 阿里云   | 可在系统设置中切换       |
+| Gemini     | Google   | 可在系统设置中切换       |
+| OpenAI兼容 | 本地部署 | 可在系统设置中切换       |
 
-**内容缓存机制**:
+**内容缓存机制**（`content_cache` 表）:
 
-- ✅ 讲义内容缓存
-- ✅ 补习内容缓存
-- ✅ 题库缓存（10题池）
-- ✅ 避免重复生成
+- ✅ 讲义（lesson）、补习（remediation）、题库（quiz_pool）缓存，避免重复生成
+- ✅ 教材结构（textbook_map、textbook_meta）只对教师/管理员返回
 
 ---
 
-### 5. 权限管理模块
+### 7. 权限管理模块
 
 **功能说明**:
 
@@ -252,40 +318,32 @@ graph TB
 
 **权限级别**:
 
-| 级别              | 名称         | 权限                      |
-| ----------------- | ------------ | ------------------------- |
-| **owner**   | 课程责任教师 | 全部权限（编辑结构+内容） |
-| **member**  | 课程团队成员 | 仅编辑内容                |
-| **student** | 学生         | 仅学习                    |
+| 级别              | 名称         | 权限                                                     |
+| ----------------- | ------------ | -------------------------------------------------------- |
+| **owner**   | 课程责任教师 | 编辑课程信息、状态、图谱结构和教学资源；管理课程权限     |
+| **member**  | 课程团队成员 | 只能编辑教学资源（讲义、题库、视频）；改课程信息/状态/图谱结构被拒绝 |
+| **student** | 学生         | 仅学习                                                   |
 
 **关键功能**:
 
-- ✅ 细粒度权限控制
-- ✅ 权限继承
-- ✅ 批量授权
-- ✅ 权限审计
+- ✅ 保存已有课程时不改变课程作者
+- ✅ 删除课程限创建者或管理员
+- ✅ 授权名单只对教师和管理员开放
 
 ---
 
-### 6. 系统设置模块
-
-**功能说明**:
-
-- AI模型配置
-- 用户管理
-- 系统参数设置
+### 8. 系统设置与班级管理
 
 **核心组件**:
 
 - `SettingsModal.tsx` - 设置界面
+- `/classadmin.html` - 班级管理页（课程列表页左下角“班级管理”按钮，仅管理员）
 
 **管理员功能**:
 
-- ✅ 创建教师账号
-- ✅ 重置密码
-- ✅ 删除用户
-- ✅ 配置AI参数
-- ✅ 查看系统状态
+- ✅ 创建教师账号、删除用户、重置密码
+- ✅ 配置AI参数（API Key 保存后只显示 `********`，不再返回明文）
+- ✅ 班级创建、编辑和学生分班
 
 ---
 
@@ -298,17 +356,17 @@ graph TD
     A[用户角色] --> B[管理员 Admin]
     A --> C[教师 Teacher]
     A --> D[学生 Student]
-  
+
     B --> B1[所有权限]
-    B --> B2[用户管理]
+    B --> B2[用户与班级管理]
     B --> B3[系统设置]
     B --> B4[查看所有课程]
-  
-    C --> C1[创建课程]
+
+    C --> C1[依据教材创建课程]
     C --> C2[编辑授权课程]
-    C --> C3[管理课程权限]
-    C --> C4[查看已授权课程]
-  
+    C --> C3[审核教材内容]
+    C --> C4[管理课程权限 owner]
+
     D --> D1[学习课程]
     D --> D2[查看进度]
     D --> D3[与AI对话]
@@ -316,26 +374,30 @@ graph TD
 
 ### 权限矩阵
 
-| 功能               | 管理员 | 教师           | 学生 |
-| ------------------ | ------ | -------------- | ---- |
-| **用户管理** |        |                |      |
-| 创建教师账号       | ✅     | ❌             | ❌   |
-| 重置密码           | ✅     | ❌             | ❌   |
-| 删除用户           | ✅     | ❌             | ❌   |
-| **课程管理** |        |                |      |
-| 创建课程           | ✅     | ✅             | ❌   |
-| 编辑自己的课程     | ✅     | ✅             | ❌   |
-| 编辑他人课程       | ✅     | ⚠️ 需授权    | ❌   |
-| 删除课程           | ✅     | ✅ (owner)     | ❌   |
-| 查看隐藏课程       | ✅     | ⚠️ 作者/授权 | ❌   |
-| 管理课程权限       | ✅     | ✅ (owner)     | ❌   |
-| **学习功能** |        |                |      |
-| 学习课程           | ✅     | ✅             | ✅   |
-| 查看进度           | ✅     | ✅             | ✅   |
-| AI对话             | ✅     | ✅             | ✅   |
-| **系统设置** |        |                |      |
-| 配置AI模型         | ✅     | ❌             | ❌   |
-| 查看系统设置       | ✅     | ⚠️ 只读      | ❌   |
+| 功能                 | 管理员 | 教师                 | 学生 |
+| -------------------- | ------ | -------------------- | ---- |
+| **用户管理**   |        |                      |      |
+| 创建教师账号         | ✅     | ❌                   | ❌   |
+| 重置密码             | ✅     | ❌                   | ❌   |
+| 删除用户             | ✅     | ❌                   | ❌   |
+| **课程管理**   |        |                      |      |
+| 创建课程 / 教材导入  | ✅     | ✅                   | ❌   |
+| 编辑课程信息与图谱   | ✅     | ✅ (作者/owner)      | ❌   |
+| 编辑教学资源         | ✅     | ✅ (作者/owner/member) | ❌ |
+| 删除课程             | ✅     | ✅ (创建者)          | ❌   |
+| 查看隐藏课程         | ✅     | ✅                   | ❌   |
+| 管理课程权限         | ✅     | ✅ (owner)           | ❌   |
+| 教材审核             | ✅     | ✅ (有权限的课程)    | ❌   |
+| 查看题目出处         | ✅     | ✅                   | ❌   |
+| 上传视频/图片        | ✅     | ✅                   | ❌   |
+| **学习功能**   |        |                      |      |
+| 学习课程             | ✅     | ✅                   | ✅   |
+| 查看进度             | ✅     | ✅                   | ✅   |
+| AI对话               | ✅     | ✅                   | ✅ (需登录) |
+| **系统设置**   |        |                      |      |
+| 配置AI模型           | ✅     | ❌                   | ❌   |
+
+> 手机端（宽度 < 768px）所有角色只提供学习功能，管理类操作需在电脑端完成。
 
 ---
 
@@ -345,424 +407,163 @@ graph TD
 
 | 技术                   | 版本    | 用途         |
 | ---------------------- | ------- | ------------ |
-| **React**        | 19.2.0  | UI框架       |
-| **TypeScript**   | 5.8.2   | 类型系统     |
-| **Vite**         | 6.2.0   | 构建工具     |
-| **D3.js**        | 7.9.0   | 图谱可视化   |
-| **TipTap**       | 3.14.0  | 富文本编辑器 |
-| **Lucide React** | 0.555.0 | 图标库       |
-| **PDF.js**       | 4.10.38 | PDF解析      |
+| **React**        | 19.2    | UI框架       |
+| **TypeScript**   | 5.8     | 类型系统     |
+| **Vite**         | 6.2     | 构建工具     |
+| **D3.js**        | 7.9     | 图谱可视化   |
+| **TipTap**       | 3.x     | 富文本编辑器 |
+| **marked**       | 17.x    | Markdown 渲染 |
+| **Lucide React** | 0.555   | 图标库       |
+| **PDF.js**       | 4.10.38 | 前端 PDF 读取 |
 
 ### 后端技术栈
 
-| 技术              | 版本    | 用途     |
-| ----------------- | ------- | -------- |
-| **Node.js** | 24.11.1 | 运行环境 |
-| **Express** | 最新    | Web框架  |
-| **PostgreSQL**  | 3       | 数据库   |
-| **JWT**     | 最新    | 身份认证 |
-| **Multer**  | 最新    | 文件上传 |
-| **Crypto**  | 内置    | 密码加密 |
+| 技术              | 版本 | 用途                 |
+| ----------------- | ---- | -------------------- |
+| **Node.js** | 18   | 运行环境（线上 v18.20） |
+| **Express** | 4.x  | Web框架              |
+| **Prisma**  | -    | ORM                  |
+| **PostgreSQL** | 16 | 数据库（Docker 容器） |
+| **JWT**     | -    | 身份认证             |
+| **Multer**  | -    | 文件上传             |
+| **Python 3 + PyMuPDF** | - | 教材 PDF 解析（独立 venv） |
 
-### AI集成
-
-- DeepSeek API
-- 智谱AI API
-- Qwen API
-- Google Gemini API
-- openAI兼容
+---
 
 ## 数据模型
 
 ### 数据库设计
 
-#### ER图
+Prisma 模型定义见 `server/prisma/schema.prisma`；教材审核与导入两张表在 Prisma 之外，用原生 SQL 访问，建表语句见 `sql/2026-12-textbook-review-import.sql`。
 
 ```mermaid
 erDiagram
     USERS ||--o{ COURSES : creates
-    USERS ||--o{ USER_PROGRESS : has
-    COURSES ||--o{ USER_PROGRESS : tracks
+    USERS ||--o{ PROGRESS : has
+    COURSES ||--o{ PROGRESS : tracks
     COURSES ||--o{ COURSE_PERMISSIONS : grants
     USERS ||--o{ COURSE_PERMISSIONS : receives
     COURSES ||--o{ CONTENT_CACHE : stores
-  
-    USERS {
-        string id PK
-        string username UK
-        string name
-        string salt
-        string hash
-        string role
-        int isAnonymous
-    }
-  
-    COURSES {
-        string id PK
-        string title
-        text description
-        text rawText
-        text graphData
-        int createdAt
-        string status
-        string authorId FK
-    }
-  
-    USER_PROGRESS {
-        int id PK
-        string userId FK
-        string courseId FK
-        text progress
-        int updatedAt
-    }
-  
-    COURSE_PERMISSIONS {
-        int id PK
-        string courseId FK
-        string userId FK
-        string permissionLevel
-        int grantedAt
-        string grantedBy
-    }
-  
-    CONTENT_CACHE {
-        int id PK
-        string courseId FK
-        string nodeId
-        string type
-        text data
-        int createdAt
-    }
-  
-    SETTINGS {
-        int id PK
-        string provider
-        text apiKeys
-        text models
-    }
+    COURSES ||--o{ CONTENT_REVIEW : reviewed
+    USERS ||--o{ IMPORT_JOB : submits
+    CLASSES ||--o{ USERS : contains
 ```
 
-### 核心表结构
+| 表 | 说明 |
+|---|---|
+| `users` | 用户：用户名、PBKDF2 盐和哈希、角色（student / teacher / admin）、是否匿名 |
+| `classes` | 班级 |
+| `courses` | 课程：标题、简介、图谱（JSON）、状态（draft / ready / hidden）、作者 |
+| `progress` | 学习进度：每个学生每门课一行，JSON 存每个知识点的状态；保存时按知识点合并 |
+| `course_permissions` | 课程权限：owner / member |
+| `content_cache` | 内容缓存：lesson、remediation、quiz_pool、textbook_map、textbook_meta |
+| `settings` | AI 模型配置 |
+| `content_review` | 教材审核记录：课程、知识点、结论、意见、审核人、时间 |
+| `import_job` | 教材导入任务：来源（PDF / 仓库）、模式（graph 先生成图谱 / full）、状态、进度、失败原因 |
 
-> **更新声明 (v1.1)**: 系统底层数据库已由单文件 PostgreSQL 全面升级至关系型数据库 **PostgreSQL 16**。所有的底层数据交互目前由 **Prisma ORM** 接管。以下展示的 SQL 结构现已统一映射至后端的 `server/prisma/schema.prisma` 模型中。
-
-#### 1. users - 用户表
-
-```sql
-CREATE TABLE users (
-    id TEXT PRIMARY KEY,
-    username TEXT UNIQUE,
-    name TEXT NOT NULL,
-    salt TEXT,
-    hash TEXT,
-    role TEXT DEFAULT 'student',
-    isAnonymous INTEGER DEFAULT 0
-);
-```
-
-**说明**:
-
-- `id`: 用户唯一标识
-- `username`: 登录用户名
-- `salt/hash`: PBKDF2加密密码
-- `role`: student | teacher | admin
-- `isAnonymous`: 是否匿名用户
-
-#### 2. courses - 课程表
-
-```sql
-CREATE TABLE courses (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    description TEXT,
-    rawText TEXT,
-    graphData TEXT,
-    createdAt INTEGER,
-    status TEXT DEFAULT 'draft',
-    authorId TEXT
-);
-```
-
-**说明**:
-
-- `graphData`: JSON格式的知识图谱
-- `status`: draft | ready | hidden
-- `authorId`: 课程创建者ID
-
-#### 3. user_progress - 学习进度表
-
-```sql
-CREATE TABLE user_progress (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    userId TEXT NOT NULL,
-    courseId TEXT NOT NULL,
-    progress TEXT,
-    updatedAt INTEGER,
-    UNIQUE(userId, courseId)
-);
-```
-
-**说明**:
-
-- `progress`: JSON格式，存储每个节点的学习状态
-
-#### 4. course_permissions - 课程权限表
-
-```sql
-CREATE TABLE course_permissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    courseId TEXT NOT NULL,
-    userId TEXT NOT NULL,
-    permissionLevel TEXT DEFAULT 'member',
-    grantedAt INTEGER,
-    grantedBy TEXT,
-    UNIQUE(courseId, userId)
-);
-```
-
-**说明**:
-
-- `permissionLevel`: owner | member
-
-#### 5. content_cache - 内容缓存表
-
-```sql
-CREATE TABLE content_cache (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    courseId TEXT NOT NULL,
-    nodeId TEXT NOT NULL,
-    type TEXT NOT NULL,
-    data TEXT,
-    createdAt INTEGER,
-    UNIQUE(courseId, nodeId, type)
-);
-```
-
-**说明**:
-
-- `type`: lesson | remediation | quiz_pool
-
-#### 6. settings - 系统设置表
-
-```sql
-CREATE TABLE settings (
-    id INTEGER PRIMARY KEY,
-    provider TEXT,
-    deepseekApiKey TEXT,
-    deepseekModel TEXT,
-    zhipuApiKey TEXT,
-    zhipuModel TEXT,
-    ollamaBaseUrl TEXT,
-    ollamaModel TEXT,
-    qwenApiKey TEXT,
-    qwenModel TEXT,
-    geminiApiKey TEXT,
-    geminiModel TEXT
-);
-```
+**题库题目字段**（`quiz_pool`）: 题干、选项、答案、解析，以及出处字段 `sourcePage` / `sourceSection` / `sourceQuote`（仅对教师和管理员返回）。
 
 ---
 
 ## API接口文档
 
+“认证”列：✅ 必需登录；可选 = 不登录也可访问，登录后按角色返回更多内容。
+
 ### 认证相关
 
-#### POST /api/auth/signup
-
-**说明**: 用户注册
-**请求体**:
-
-```json
-{
-  "username": "string",
-  "password": "string",
-  "name": "string",
-  "tempId": "string (optional)"
-}
-```
-
-**响应**:
-
-```json
-{
-  "user": { "id": "...", "name": "...", "role": "..." },
-  "token": "JWT_TOKEN"
-}
-```
-
-#### POST /api/auth/login
-
-**说明**: 用户登录
-**认证**: 无
-**请求体**:
-
-```json
-{
-  "username": "string",
-  "password": "string"
-}
-```
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| POST | /api/auth/signup | 无 | 注册；可带匿名身份 tempId 迁移学习记录 |
+| POST | /api/auth/login | 无 | 登录，返回 JWT |
+| GET | /api/auth/me | ✅ | 校验令牌，返回当前用户；令牌无效返回 401/403 |
+| POST | /api/auth/sync | ✅ | 把匿名身份的记录迁移到本人账户 |
 
 ### 课程相关
 
-#### GET /api/courses
-
-**说明**: 获取课程列表
-**认证**: 可选
-**响应**: 返回用户可见的课程列表
-
-#### GET /api/courses/:id
-
-**说明**: 获取课程详情
-**认证**: 可选
-**响应**: 课程完整信息 + 权限标识
-
-#### POST /api/courses
-
-**说明**: 创建/更新课程
-**认证**: ✅ 必需
-**请求体**:
-
-```json
-{
-  "id": "string",
-  "title": "string",
-  "description": "string",
-  "rawText": "string",
-  "graphData": { "nodes": [], "edges": [] },
-  "status": "draft | ready | hidden"
-}
-```
-
-#### DELETE /api/courses/:id
-
-**说明**: 删除课程
-**认证**: ✅ 必需
-**权限**: admin | owner
-
-#### PUT /api/courses/:id/visibility
-
-**说明**: 切换课程可见性
-**认证**: ✅ 必需
-**权限**: admin | owner
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/courses | 可选 | 课程列表（隐藏课程只对教师/管理员返回） |
+| GET | /api/courses/:id | 可选 | 课程详情 + 权限标识；隐藏课程只对教师/管理员返回 |
+| POST | /api/courses | ✅ | 创建/更新课程；member 只能改教学资源 |
+| DELETE | /api/courses/:id | ✅ | 删除课程（创建者或管理员） |
+| PUT | /api/courses/:id/visibility | ✅ | 切换可见性（owner / 管理员） |
 
 ### 权限管理
 
-#### GET /api/courses/:id/permissions
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/courses/:id/permissions | ✅ | 授权名单（教师/管理员） |
+| POST | /api/courses/:id/permissions | ✅ | 添加授权（owner / 管理员） |
+| DELETE | /api/courses/:id/permissions/:userId | ✅ | 移除授权（owner / 管理员） |
 
-**说明**: 获取课程权限列表
-**认证**: ✅ 必需
+### 内容缓存
 
-#### POST /api/courses/:id/permissions
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/cache/:courseId/:nodeId/:type | 可选 | 读取讲义/题库等；学生拿到的题库不含出处；隐藏课程只对教师/管理员返回 |
+| POST | /api/cache | ✅ | 保存讲义/题库（作者、授权教师、管理员） |
 
-**说明**: 添加课程权限
-**认证**: ✅ 必需
-**权限**: admin | owner
-**请求体**:
+### 教材导入
 
-```json
-{
-  "teacherId": "string",
-  "permissionLevel": "owner | member"
-}
-```
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| POST | /api/import/pdf | ✅ 教师/管理员 | 上传 PDF（≤500MB），`mode=graph` 只生成图谱；扫描版拒绝 |
+| POST | /api/import/repo | ✅ 教师/管理员 | 教材仓库地址 |
+| GET | /api/import/textbook/:courseId | ✅ | 读取教材解析信息 |
+| POST | /api/import/generate/:courseId | ✅ | 按（修剪后的）图谱一键生成全课内容 |
+| GET | /api/import/jobs | ✅ | 本人导入任务列表 |
+| GET | /api/import/jobs/:id | ✅ | 单个任务状态与进度 |
 
-#### DELETE /api/courses/:id/permissions/:userId
+### 教材审核
 
-**说明**: 移除课程权限
-**认证**: ✅ 必需
-**权限**: admin | owner
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/review/courses | ✅ 教师/管理员 | 可审核的教材版课程 |
+| GET | /api/review/:courseId | ✅ | 课程审核总览 |
+| GET | /api/review/:courseId/:nodeId | ✅ | 知识点讲义、题库（含出处）与审核记录 |
+| POST | /api/review/:courseId/:nodeId | ✅ | 提交审核结论和意见 |
 
 ### 学习进度
 
-#### GET /api/progress/:courseId/:userId
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/progress/:userId/:courseId | ✅ | 读取学习进度 |
+| POST | /api/progress | ✅ | 保存进度：按知识点合并（事务内加行锁），返回合并后的结果 |
 
-**说明**: 获取学习进度
-**认证**: ✅ 必需
-
-#### POST /api/progress
-
-**说明**: 保存学习进度
-**认证**: ✅ 必需
-**请求体**:
+请求体示例：
 
 ```json
 {
   "userId": "string",
   "courseId": "string",
-  "progress": { "nodeId": { "status": "...", "score": 0 } }
+  "progress": { "nodeId": { "status": "MASTERED", "score": 3 } }
 }
 ```
 
 ### AI相关
 
-#### POST /api/ai/chat
-
-**说明**: AI对话
-**认证**: ❌ 无
-**请求体**:
-
-```json
-{
-  "prompt": "string",
-  "systemInstruction": "string",
-  "jsonMode": boolean
-}
-```
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| POST | /api/ai/chat | ✅ | AI对话 / 生成（经后台代理到所选模型） |
 
 ### 文件上传
 
-#### POST /api/upload/video
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| POST | /api/upload/video | ✅ 教师/管理员 | 视频，≤2GB |
+| POST | /api/upload/image | ✅ 教师/管理员 | 图片，≤10MB |
 
-**说明**: 上传视频
-**认证**: ✅ 必需
-**限制**: 2GB
-**格式**: multipart/form-data
+### 系统设置、用户与班级
 
-#### POST /api/upload/image
-
-**说明**: 上传图片
-**认证**: ✅ 必需
-**限制**: 10MB
-**格式**: multipart/form-data
-
-### 系统设置
-
-#### GET /api/settings
-
-**说明**: 获取AI配置
-**认证**: ❌ 无
-
-#### POST /api/settings
-
-**说明**: 保存AI配置
-**认证**: ✅ 必需
-**权限**: admin
-
-### 用户管理
-
-#### GET /api/users
-
-**说明**: 获取用户列表
-**认证**: ✅ 必需
-
-#### POST /api/users
-
-**说明**: 创建用户
-**认证**: ✅ 必需
-**权限**: admin
-
-#### DELETE /api/users/:id
-
-**说明**: 删除用户
-**认证**: ✅ 必需
-**权限**: admin
-
-#### PUT /api/users/:id/reset-password
-
-**说明**: 重置密码
-**认证**: ✅ 必需
-**权限**: admin
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | /api/settings | 无 | AI 配置；API Key 只返回 `********` |
+| POST | /api/settings | ✅ 管理员 | 保存配置；传 `********` 表示保留原 Key |
+| GET/POST | /api/users | ✅ 管理员 | 用户列表 / 创建用户 |
+| DELETE | /api/users/:id | ✅ 管理员 | 删除用户 |
+| PUT | /api/users/:id/password | ✅ | 本人修改密码（需原密码）/ 管理员重置他人密码 |
+| GET/POST/PUT/DELETE | /api/classes… | ✅ 管理员 | 班级管理与学生分班 |
+| GET | /api/health | 无 | 健康检查 |
 
 ---
 
@@ -772,147 +573,109 @@ CREATE TABLE settings (
 
 - **JWT Token**: 24小时有效期
 - **密码加密**: PBKDF2 + Salt
-- **密码策略**: 最短6位
-- **会话管理**: LocalStorage存储
+- **登录状态校验**: 前端启动时调用 `/api/auth/me`，令牌无效即退回访客状态
+- **匿名迁移**: 只允许把匿名身份的记录迁移到本人账户
 
 ### 2. 权限控制
 
-- **角色基础**: RBAC模型
-- **细粒度权限**: 课程级别权限
-- **权限继承**: 管理员 > owner > member
-- **动态权限**: 运行时验证
+- **角色基础**: RBAC模型（admin / teacher / student）
+- **课程级权限**: owner / member，后台逐接口校验
+- **隐藏课程**: 详情、讲义、题库只对教师和管理员返回
+- **出处隔离**: 题目出处、教材结构只对教师和管理员返回
 
 ### 3. API安全
 
 - **认证中间件**: authenticateToken
-- **Token验证**: JWT签名验证
-- **CORS配置**: 跨域请求控制
-- **输入验证**: 参数校验
+- **AI 接口需登录**: 防止匿名消耗大模型额度
+- **API Key 不出后台**: 设置接口只返回掩码
 
 ### 4. 文件上传安全
 
-- **认证保护**: 必须登录
-- **文件类型**: 白名单限制
-- **大小限制**: 视频2GB、图片10MB
-- **路径安全**: 防止目录遍历
+- **仅教师/管理员**: 在写盘前检查，学生上传的文件不会落盘
+- **大小限制**: 视频2GB、图片10MB、教材PDF 500MB
+- **格式校验**: 教材 PDF 检查文件头
 
 ### 5. 数据安全
 
-- **SQL注入防护**: 参数化查询
-- **XSS防护**: 内容过滤
-- **CSRF保护**: Token验证
-- **敏感信息**: 不在前端存储
+- **SQL注入防护**: Prisma 与参数化原生查询
+- **进度一致性**: 事务内行锁合并，避免多端并发覆盖
+- **备份**: 每次发布前备份 server.js、前端和数据库（见运维发布记录）
 
 ---
 
 ## 部署说明
 
-### 环境要求
+### 线上部署（当前）
 
-**硬件要求**:
-
-- CPU: 2核心以上
-- 内存: 4GB以上
-- 磁盘: 20GB以上
-
-**软件要求**:
-
-- Node.js 18+
-- npm 8+
-- PostgreSQL 3
+| 项目 | 说明 |
+|---|---|
+| 服务器 | 阿里云 ECS（学校购置） |
+| 入口 | nginx HTTPS 端口 15500 → Node/Express 3008 |
+| 服务 | `fl1202.service`（systemd），代码 `/opt/fl1202/server` |
+| 前端 | `/opt/fl1202/dist`（构建产物 + 审核/导入/班级管理等独立页面） |
+| 数据库 | Docker 容器 `fl1202-postgres`（PostgreSQL 16，仅本机访问） |
+| 教材处理 | `/opt/fl1202/textbook`（Python venv 含 PyMuPDF） |
 
 ### 安装与部署指南
 
 #### 1. 克隆代码
 
 ```bash
-git clone <repository-url>
-cd fl1202
+git clone https://github.com/elibwudi/futurelearning.git
+cd futurelearning
 ```
 
 #### 2. 安装依赖包
 
 ```bash
-# 安装前端依赖
-npm install
-
-# 安装后端依赖
-cd server
-npm install
+npm ci
+cd server && npm install
 ```
 
 #### 3. 配置数据库与环境变量
 
-在 `server/` 目录下创建 `.env` 文件，并填入以下内容（请根据您的 PostgreSQL 实际情况修改）：
+在 `server/` 目录下创建 `.env`（不要提交到仓库）：
 
 ```env
-# PostgreSQL 数据库连接字符串
-DATABASE_URL="postgresql://fl_app:fl1202_app_2026@localhost:5432/fl1202"
-
-# JWT 安全密钥
-JWT_SECRET="your-secret-key-change-this-in-production"
-
-# 后端服务端口
+DATABASE_URL="postgresql://<用户>:<密码>@localhost:5432/<数据库>"
+JWT_SECRET="<随机长字符串>"
 PORT=3008
 ```
 
 #### 4. 初始化数据库
 
-确保您本地已经安装并运行了 PostgreSQL 数据库。然后执行数据库结构同步：
-
 ```bash
 cd server
-# 生成 Prisma Client
 npx prisma generate
-
-# 将数据表结构推送到数据库
 npx prisma db push
+# 教材审核、导入两张表
+psql "$DATABASE_URL" -f ../sql/2026-12-textbook-review-import.sql
 ```
 
-#### 5. 启动服务
-
-**开发环境**:
+#### 5. 构建与启动
 
 ```bash
-# 终端1：启动后端API与静态服务
-cd server
-node server.js
-
-# 终端2：启动前端Vite热更新服务
-npm run dev
+npx vite build          # 前端产物在 dist/
+cd server && node server.js
 ```
 
-**生产环境 (Windows 系统服务或后台运行)**:
+开发时可另开终端 `npm run dev` 启动 Vite 热更新。
 
-```bash
-# 1. 构建前端产物
-npm run build
-
-# 2. 启动混合模式服务 (包含API和前端静态网页)
-cd server
-node server.js
-```
+> 线上发布不要用源码里的 `index.html` 覆盖线上 `dist/index.html`（线上额外引用了审核入口、阅读布局、手机提示等脚本）；按运维发布记录第三节只替换打包文件名。`deploy/dist-extras/` 是这些独立页面和脚本的源文件。
 
 ### 目录结构
 
 ```
-fl1202/
-├── components/          # React组件
-│   ├── Dashboard.tsx
-│   ├── CourseCreator.tsx
-│   ├── CourseLearner.tsx
-│   └── ...
-├── services/           # 服务层
-│   ├── authService.ts
-│   ├── geminiService.ts
-│   └── storageService.ts
-├── server/            # 后端服务
-│   ├── server.js
-│   ├── database.PostgreSQL
-│   └── public/
-│       └── uploads/   # 上传文件
-├── types.ts           # TypeScript类型
-├── App.tsx            # 主应用
+futurelearning/
+├── components/          # React组件（15个）
+├── services/            # authService / geminiService / pdfService / storageService
+├── server/              # 后端：server.js、prisma/、维护脚本
+├── textbook/            # 教材解析与内容生成脚本、测试脚本
+├── deploy/dist-extras/  # 线上独立页面：review.html、import.html、classadmin.html 等
+├── sql/                 # Prisma 之外的建表语句
+├── docs/                # 运维发布记录
+├── types.ts
+├── App.tsx
 └── package.json
 ```
 
@@ -920,35 +683,21 @@ fl1202/
 
 ## 系统配置
 
-### 默认账号
+### 账号
 
-| 用户名  | 密码               | 角色   |
-| ------- | ------------------ | ------ |
-| admin   | ***8888*** | 管理员 |
-| teacher | teer123            | 教师   |
-
-**⚠️ 生产环境请立即修改默认密码**
+- 管理员账号由部署时创建；**仓库中不记录任何账号密码**，请在系统中及时修改初始密码。
+- 教师账号由管理员在“用户管理”中创建；学生可自行注册。
 
 ### AI模型配置
 
-在系统设置中配置：
-
-1. 选择AI提供商
-2. 输入API Key
-3. 选择模型
-4. 保存配置
-
-### 端口配置
-
-- 前端开发服务器: `3008`
-- 后端API服务器: `3001`
-- 生产环境: `3001` (同时提供静态文件和API)
+在电脑端“系统设置”中配置：选择AI提供商 → 输入API Key → 选择模型 → 保存。当前线上使用 DeepSeek，需保持账户余额充足，否则教材导入会提示“余额不足”。
 
 ### 文件存储
 
 - 视频文件: `server/public/uploads/videos/`
 - 图片文件: `server/public/uploads/images/`
-- 数据库: `server/database.PostgreSQL`
+- 教材插图、页面预览与交互动画: `/uploads/textbook/<课程>/`
+- 数据库: PostgreSQL（Docker 容器），备份用 `pg_dump`
 
 ---
 
@@ -956,31 +705,50 @@ fl1202/
 
 ### A. 常见问题
 
-**Q: 如何添加新的AI模型？**
-A: 在 `server/server.js`的 `proxyAIRequest`函数中添加新provider的处理逻辑。
+**Q: 扫描版 PDF 能导入吗？**
+A: 不能。扫描版是图片，无法提取文字，提交时会被拒绝。请使用文字版 PDF 或教材仓库地址。
+
+**Q: 学生能看到题目出处吗？**
+A: 不能。出处只在教材审核页和教师端显示，后台不会把出处字段返回给学生。
+
+**Q: 手机上为什么不能修改密码、创建课程？**
+A: 手机端只做学生学习，管理功能统一在电脑端完成，后台只维护一套。
 
 **Q: 如何备份数据？**
-A: 复制 `server/database.PostgreSQL`文件和 `server/public/uploads`目录。
+A: `docker exec fl1202-postgres pg_dump -U <用户> -d <数据库> -Fc > backup.dump`，并备份 `server/public/uploads` 目录。
 
-**Q: 如何重置管理员密码？**
-A: 使用 `server/cleanup-course.js`脚本重置。
+**Q: 如何添加新的AI模型？**
+A: 在 `server/server.js` 的 `proxyAIRequest` 函数中添加新 provider 的处理逻辑。
 
 ### B. 更新日志
 
+**v2.0 (2026-12-08 至 12-11)**
+
+- ✅ 安全修补：API Key 不再返回明文；AI 接口、记录迁移需登录
+- ✅ 教材全书解析建课：解析图谱 → 教师修剪 → 一键生成全课内容；停用原“AI 自动生成”
+- ✅ 讲义保留教材插图和交互动画；题目标注出处（仅教师可见）
+- ✅ 教材审核页与审核留痕；教材导入页（PDF / 教材仓库，扫描版拒绝）
+- ✅ 依据开源教材生成 20 余门教材版课程
+- ✅ 权限修正：隐藏课程访问控制、owner / member 区分、上传限教师
+- ✅ 学习进度按知识点合并，电脑与手机一致
+- ✅ 手机适配：手机端专注学生学习，管理功能在电脑端
+- ✅ 登录状态校验，修正“显示已登录、实际未登录”
+- ✅ 修正讲义打开时自动滚到末尾
+- ⛔ 停用 11 月的独立手机 App 预览站（3018/3019）
+
+**v1.1 (2026-05)**
+
+- ✅ 数据库升级为 PostgreSQL 16 + Prisma
+
 **v1.0 (2025-12-24)**
 
-- ✅ 完整的JWT认证系统
-- ✅ 文件上传安全加固
-- ✅ 课程权限管理
-- ✅ 多AI模型支持
-- ✅ 知识图谱可视化
+- ✅ JWT认证、课程权限管理、多AI模型支持、知识图谱可视化
 
 ### C. 联系方式
 
-- 技术支持: [elibwudi@gmail.com]
-- 问题反馈: [GitHub Issues]
-- 文档更新: [2026.05.16]
+- 问题反馈: GitHub Issues
+- 文档更新: 2026-12-11
 
 ---
 
-**© 2025 认知图谱学习平台 | 版本 1.1**
+**© 2025-2026 认知图谱学习平台 | 版本 2.0**
