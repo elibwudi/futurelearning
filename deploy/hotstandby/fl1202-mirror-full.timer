@@ -1,0 +1,7 @@
+[Unit]
+Description=Full mirror backup of 8.163.117.26 daily 02:30
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target

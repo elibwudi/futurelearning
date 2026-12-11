@@ -1,0 +1,5 @@
+[Unit]
+Description=Full mirror backup of 8.163.117.26
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fl1202-mirror-full.sh
