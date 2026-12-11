@@ -228,7 +228,14 @@ const upload = multer({
     limits: { fileSize: 2048 * 1024 * 1024 } // 2GB limit
 });
 
-app.post('/api/upload/video', authenticateToken, upload.single('file'), (req, res) => {
+// 权限修正（2026-12-11）：上传文件只允许教师和管理员；在 multer 之前检查，学生的文件不会落盘
+function requireStaff(req, res, next) {
+    const role = req.user && req.user.role;
+    if (role === 'teacher' || role === 'admin') return next();
+    return res.status(403).json({ error: '只有教师和管理员可以上传文件。' });
+}
+
+app.post('/api/upload/video', authenticateToken, requireStaff, upload.single('file'), (req, res) => {
     if (!req.file) {
         return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -268,7 +275,7 @@ const imageUpload = multer({
     }
 });
 
-app.post('/api/upload/image', authenticateToken, imageUpload.single('file'), (req, res) => {
+app.post('/api/upload/image', authenticateToken, requireStaff, imageUpload.single('file'), (req, res) => {
     if (!req.file) {
         return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -595,7 +602,12 @@ app.get('/api/cache/:courseId/:nodeId/:type', (req, res) => {
     const { courseId, nodeId, type } = req.params;
     const user = optionalUser(req);
     if ((type === 'textbook_map' || type === 'textbook_meta') && !isStaff(user)) return res.json({ found: false });
-    prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } })
+    // 权限修正（2026-12-11）：隐藏课程的讲义、题库等只对教师和管理员开放
+    (isStaff(user) ? Promise.resolve(null) : prisma.course.findUnique({ where: { id: courseId }, select: { status: true } }))
+        .then(course => {
+            if (course && course.status === 'hidden') return null;
+            return prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } });
+        })
         .then(row => {
             if (!row) return res.json({ found: false });
             const data = (type === 'quiz_pool' && !isStaff(user)) ? stripQuizSources(row.data) : row.data;
@@ -848,7 +860,9 @@ app.get('/api/import/jobs/:id', authenticateToken, async (req, res) => {
 // --- Course Permissions Routes (Multi-Teacher Support) ---
 
 // Get all teachers with permission for a course
-app.get('/api/courses/:id/permissions', (req, res) => {
+app.get('/api/courses/:id/permissions', authenticateToken, (req, res) => {
+    // 权限修正（2026-12-11）：课程授权名单只对教师和管理员开放
+    if (!isStaff(req.user)) return res.sendStatus(403);
     const courseId = req.params.id;
 
     prisma.coursePermission.findMany({
@@ -982,6 +996,8 @@ app.get('/api/courses/:id', (req, res) => {
 
     prisma.course.findUnique({ where: { id: req.params.id } }).then(row => {
         if (!row) return res.status(404).json({ error: "Course not found" });
+        // 权限修正（2026-12-11）：隐藏课程只对教师和管理员开放
+        if (row.status === 'hidden' && role !== 'teacher' && role !== 'admin') return res.status(404).json({ error: "Course not found" });
         row.createdAt = row.createdAt.getTime();
         
         let parsedGraph = { nodes: [], edges: [] };
@@ -1018,33 +1034,59 @@ app.put('/api/courses/:id/visibility', authenticateToken, (req, res) => {
     }).catch(err => res.status(500).json({ error: err.message }));
 });
 
-app.post('/api/courses', authenticateToken, (req, res) => {
-    const { id, title, description, rawText, graphData, createdAt, status, authorId } = req.body;
+// 权限修正（2026-12-11）：
+// - 保存已有课程时不改写作者（原来课程团队成员保存后作者会变成他自己）
+// - 区分负责人与成员：创建者、管理员、owner 可修改课程信息和图谱结构；
+//   member 只能编辑教学资源（讲义、题库、节点视频），不能改课程名称/简介/教材原文/状态/图谱结构
+// - 只有创建者或管理员可以修改课程状态（可见性）
+function stableStr(v) {
+    if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}';
+    return JSON.stringify(v);
+}
+function graphStructure(value) {
+    let g; try { g = typeof value === 'string' ? JSON.parse(value) : value; } catch (e) { g = null; }
+    g = g || { nodes: [], edges: [] };
+    const nodes = (g.nodes || []).map(({ videoUrl, x, y, fx, fy, vx, vy, index, ...rest }) => rest).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const edges = (g.edges || []).map(e => ({ ...e, source: e.source && typeof e.source === 'object' ? e.source.id : e.source, target: e.target && typeof e.target === 'object' ? e.target.id : e.target, index: undefined }))
+        .map(stableStr).sort();
+    return stableStr({ nodes, edges });
+}
+function memberChangesStructure(before, after) {
+    return ['title', 'description', 'rawText', 'status'].some(k => after[k] !== undefined && after[k] !== before[k])
+        || (after.graphData !== undefined && graphStructure(before.graphData) !== graphStructure(after.graphData));
+}
+
+app.post('/api/courses', authenticateToken, async (req, res) => {
+    const body = req.body || {};
+    const { id, title, description, rawText, graphData, createdAt, status, authorId } = body;
     const { id: userId, role } = req.user;
-
-    prisma.course.findUnique({ where: { id }, select: { authorId: true } }).then(row => {
-        if (row) {
+    try {
+        if (!id || typeof id !== 'string') return res.status(400).json({ error: '课程编号不能为空。' });
+        const old = await prisma.course.findUnique({ where: { id }, select: { authorId: true, title: true, description: true, rawText: true, graphData: true, status: true } });
+        if (old) {
             const isAdmin = role === 'admin' || (userId === 't1' && role === 'teacher');
-            if (isAdmin || row.authorId === userId) return saveCourse();
-            
-            prisma.coursePermission.findFirst({ where: { courseId: id, userId } }).then(permRow => {
-                if (!permRow) return res.status(403).json({ error: "Permission denied." });
-                saveCourse();
-            }).catch(err => res.status(500).json({ error: err.message }));
-        } else {
-            if (role !== 'teacher' && role !== 'admin') return res.sendStatus(403);
-            saveCourse();
+            const isAuthor = old.authorId === userId;
+            let level = null;
+            if (!isAdmin && !isAuthor) {
+                const perm = await prisma.coursePermission.findFirst({ where: { courseId: id, userId } });
+                if (!perm) return res.status(403).json({ error: "Permission denied." });
+                level = perm.permissionLevel || 'member';
+            }
+            if (level === 'member' && memberChangesStructure(old, body))
+                return res.status(403).json({ error: '课程团队成员只能编辑教学资源（讲义、题库、节点视频），不能修改课程信息或图谱结构。如需修改，请联系课程负责人。' });
+            if (!isAdmin && !isAuthor && status !== undefined && status !== old.status)
+                return res.status(403).json({ error: '只有课程创建者或管理员可以调整课程状态。' });
+            await prisma.course.update({ where: { id }, data: { title, description, rawText, graphData, status: status || old.status || 'draft' } });
+            return res.json({ message: "Saved", id });
         }
-
-        function saveCourse() {
-            prisma.course.upsert({
-                where: { id },
-                update: { title, description, rawText, graphData, status: status || 'draft', authorId: authorId || userId },
-                create: { id, title, description, rawText, graphData, createdAt: new Date(createdAt), status: status || 'draft', authorId: authorId || userId }
-            }).then(result => res.json({ message: "Saved", id: result.id }))
-              .catch(err => res.status(400).json({ error: err.message }));
-        }
-    }).catch(err => res.status(500).json({ error: err.message }));
+        if (role !== 'teacher' && role !== 'admin') return res.sendStatus(403);
+        const created = await prisma.course.create({ data: { id, title, description, rawText, graphData, createdAt: new Date(createdAt || Date.now()), status: status || 'draft',
+            authorId: (role === 'admin' && authorId) ? authorId : userId } });
+        res.json({ message: "Saved", id: created.id });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 app.delete('/api/courses/:id', authenticateToken, (req, res) => {
@@ -1054,12 +1096,9 @@ app.delete('/api/courses/:id', authenticateToken, (req, res) => {
     prisma.course.findUnique({ where: { id: req.params.id }, select: { authorId: true } }).then(row => {
         if (!row) return res.status(404).json({ error: "Course not found" });
         const isAdmin = qRole === 'admin' || (qUserId === 't1' && qRole === 'teacher');
+        // 权限修正（2026-12-11）：删除课程只允许创建者或管理员，课程团队成员不能删除
         if (isAdmin || row.authorId === qUserId) return deleteCourse();
-
-        prisma.coursePermission.findFirst({ where: { courseId: req.params.id, userId: qUserId } }).then(permRow => {
-            if (!permRow) return res.status(403).json({ error: "Permission denied." });
-            deleteCourse();
-        }).catch(err => res.status(500).json({ error: err.message }));
+        return res.status(403).json({ error: '只有课程创建者或管理员可以删除课程。' });
 
         function deleteCourse() {
             prisma.coursePermission.deleteMany({ where: { courseId: req.params.id } }).then(() => {
