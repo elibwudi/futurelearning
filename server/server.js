@@ -321,6 +321,15 @@ app.post('/api/auth/signup', (req, res) => {
 });
 
 // 2. Login
+// 登录状态校验（2026-12-11）：前端启动时调用；令牌无效/过期返回 401/403，前端据此清除本地残留身份
+app.get('/api/auth/me', authenticateToken, async (req, res) => {
+    try {
+        const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, username: true, name: true, role: true, isAnonymous: true } });
+        if (!u) return res.status(401).json({ error: '账号已失效，请重新登录。' });
+        res.json({ user: u });
+    } catch (e) { res.status(500).json({ error: '校验失败' }); }
+});
+
 app.post('/api/auth/login', (req, res) => {
     const { username, password } = req.body;
 

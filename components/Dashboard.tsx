@@ -121,7 +121,7 @@ const Dashboard: React.FC<DashboardProps> = ({
               </div>
               <button
                 onClick={onTeacherToggle}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${isTeacher ? 'bg-slate-200 text-slate-700 hover:bg-slate-300' : 'bg-white border border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-300 shadow-sm'}`}
+                className={`max-md:hidden flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${isTeacher ? 'bg-slate-200 text-slate-700 hover:bg-slate-300' : 'bg-white border border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-300 shadow-sm'}`}
                 title={isTeacher ? '退出管理' : '教师登录'}
               >
                 {isTeacher ? <LogOut size={16} /> : <UserIcon size={16} />}
