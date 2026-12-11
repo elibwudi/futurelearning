@@ -1126,17 +1126,43 @@ app.get('/api/progress/:userId/:courseId', authenticateToken, (req, res) => {
         .catch(err => res.status(400).json({ error: err.message }));
 });
 
-app.post('/api/progress', authenticateToken, (req, res) => {
+// 学习进度按知识点合并（2026-12-11）：原来整份替换，手机和电脑同时学习时会互相覆盖。
+// 现在逐个知识点合并：客户端上传的“未解锁/可学习”是本地推算出的初始状态，不能覆盖库里已有的
+// “学习中/需复习/已掌握”；“学习中”不覆盖“需复习/已掌握”；其余按上传为准（如测验失败转为需复习）。attempts 取较大值。
+const PROGRESS_RANK = { LOCKED: 0, AVAILABLE: 1, LEARNING: 2, REMEDIATION: 3, MASTERED: 4 };
+function mergeProgress(stored, incoming) {
+    const out = { ...(stored && typeof stored === 'object' ? stored : {}) };
+    for (const [nodeId, val] of Object.entries(incoming || {})) {
+        if (!val || typeof val !== 'object') continue;
+        const old = out[nodeId];
+        if (!old) { out[nodeId] = val; continue; }
+        const inRank = PROGRESS_RANK[val.status] ?? 0, oldRank = PROGRESS_RANK[old.status] ?? 0;
+        // 初始状态不覆盖学习过的状态；“学习中”不覆盖“需复习/已掌握”（另一端已有更新结果）
+        const keepOld = (inRank <= 1 && oldRank >= 2) || (val.status === 'LEARNING' && oldRank >= 3);
+        out[nodeId] = { ...old, ...(keepOld ? {} : val), status: keepOld ? old.status : val.status,
+            attempts: Math.max(Number(old.attempts) || 0, Number(val.attempts) || 0) };
+    }
+    return out;
+}
+
+app.post('/api/progress', authenticateToken, async (req, res) => {
     const { userId, courseId, data } = req.body;
     // Security: Only allow saving own progress
     if (req.user.id !== userId) return res.sendStatus(403);
-
-    prisma.progress.upsert({
-        where: { userId_courseId: { userId, courseId } },
-        update: { data },
-        create: { userId, courseId, data }
-    }).then(() => res.json({ message: "Saved" }))
-      .catch(err => res.status(400).json({ error: err.message }));
+    if (!courseId || !data || typeof data !== 'object' || Array.isArray(data)) return res.status(400).json({ error: '进度数据无效。' });
+    try {
+        // 在事务里读-合并-写，并对该行加锁，避免两端并发保存时的读写交错
+        const merged = await prisma.$transaction(async (tx) => {
+            const rows = await tx.$queryRaw`SELECT data FROM progress WHERE "userId" = ${userId} AND "courseId" = ${courseId} FOR UPDATE`;
+            const stored = rows[0] ? (typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data) : null;
+            const next = mergeProgress(stored, data);
+            await tx.progress.upsert({ where: { userId_courseId: { userId, courseId } }, update: { data: next }, create: { userId, courseId, data: next } });
+            return next;
+        });
+        res.json({ message: "Saved", data: merged });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 app.get('*', (req, res) => {

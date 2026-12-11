@@ -88,47 +88,36 @@ const CourseLearner: React.FC<CourseLearnerProps> = ({ course, currentUser, onEx
     load();
   }, [course, currentUser.id]);
 
+  // 修正（2026-12-11）：原来在 setState 的更新函数里给外部变量赋值，再立即保存这个变量；
+  // React 批量更新时更新函数尚未执行，保存的是旧状态，导致“学习中”等状态没有存进数据库。
+  // 现在先同步算出新状态，再更新界面并保存；保存后用服务器合并结果同步其他设备的进度。
   const updateNodeStatus = useCallback(
     async (nodeId: string, newStatus: NodeStatus) => {
-      let nextState = {
-        ...userProgress,
-      };
-      setUserProgress((prev) => {
-        const next = {
-          ...prev,
-        };
-        if (!next[nodeId]) {
-          next[nodeId] = {
-            status: NodeStatus.LOCKED,
-            attempts: 0,
-          };
-        }
-        next[nodeId] = {
-          ...next[nodeId],
-          status: newStatus,
-        };
-        if (newStatus === NodeStatus.MASTERED) {
-          course.graphData.edges
-            .filter((e: any) => (typeof e.source == 'object' ? e.source.id : e.source) === nodeId)
-            .forEach((edge: any) => {
-              const targetId = typeof edge.target == 'object' ? edge.target.id : edge.target;
-              if (
-                course.graphData.edges
-                  .filter((e: any) => (typeof e.target == 'object' ? e.target.id : e.target) === targetId)
-                  .every((prereq: any) => {
-                    const srcId = typeof prereq.source == 'object' ? prereq.source.id : prereq.source;
-                    return srcId === nodeId ? true : next[srcId]?.status === NodeStatus.MASTERED;
-                  }) &&
-                next[targetId].status === NodeStatus.LOCKED
-              ) {
-                next[targetId].status = NodeStatus.AVAILABLE;
-              }
-            });
-        }
-        nextState = next;
-        return next;
-      });
-      await saveUserProgress(currentUser.id, course.id, nextState);
+      const next: UserProgress = { ...userProgress };
+      next[nodeId] = { ...(next[nodeId] || { status: NodeStatus.LOCKED, attempts: 0 }), status: newStatus };
+      if (newStatus === NodeStatus.MASTERED) {
+        course.graphData.edges
+          .filter((e: any) => (typeof e.source == 'object' ? e.source.id : e.source) === nodeId)
+          .forEach((edge: any) => {
+            const targetId = typeof edge.target == 'object' ? edge.target.id : edge.target;
+            const allDone = course.graphData.edges
+              .filter((e: any) => (typeof e.target == 'object' ? e.target.id : e.target) === targetId)
+              .every((prereq: any) => {
+                const srcId = typeof prereq.source == 'object' ? prereq.source.id : prereq.source;
+                return srcId === nodeId ? true : next[srcId]?.status === NodeStatus.MASTERED;
+              });
+            if (allDone && next[targetId] && next[targetId].status === NodeStatus.LOCKED) {
+              next[targetId] = { ...next[targetId], status: NodeStatus.AVAILABLE };
+            }
+          });
+      }
+      setUserProgress(next);
+      try {
+        const merged = await saveUserProgress(currentUser.id, course.id, next);
+        if (merged) setUserProgress((cur) => ({ ...cur, ...merged }));
+      } catch (e) {
+        console.error('保存学习进度失败', e);
+      }
     },
     [course, currentUser.id, userProgress],
   );
