@@ -1,0 +1,6 @@
+[Unit]
+Description=fl1202 hot standby: file sync every 10 min
+[Service]
+Type=oneshot
+User=ougz
+ExecStart=/home/ougz/hotstandby/scripts/sync-files.sh

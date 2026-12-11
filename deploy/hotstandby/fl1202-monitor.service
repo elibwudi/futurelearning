@@ -1,0 +1,6 @@
+[Unit]
+Description=fl1202 hot standby: status monitor every 10 min
+[Service]
+Type=oneshot
+User=ougz
+ExecStart=/home/ougz/hotstandby/scripts/monitor.sh
