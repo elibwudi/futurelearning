@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Dashboard from './components/Dashboard';
 import CourseCreator from './components/CourseCreator';
+import DesktopOnlyNotice, { useIsMobile } from './components/DesktopOnlyNotice';
 import CourseLearner from './components/CourseLearner';
 import SettingsModal from './components/SettingsModal';
 import CoursePermissionsModal from './components/CoursePermissionsModal';
@@ -22,6 +23,7 @@ type ViewState = 'DASHBOARD' | 'CREATE_COURSE' | 'LEARN_COURSE';
 
 const App: React.FC = () => {
   const [view, setView] = useState<ViewState>('DASHBOARD');
+  const isMobile = useIsMobile(); // 手机端只做学习功能，管理功能显示“请在电脑端操作”（2026-12-11）
   const [loading, setLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -311,7 +313,9 @@ const App: React.FC = () => {
 
   return (
     <>
-      {showSettings && (
+      {showSettings && (isMobile ? (
+        <DesktopOnlyNotice feature="个人中心与系统设置" onBack={() => setShowSettings(false)} />
+      ) : (
         <SettingsModal
           currentUser={currentUser}
           onClose={() => {
@@ -319,8 +323,11 @@ const App: React.FC = () => {
             setMissingKeyWarning(false);
           }}
         />
+      ))}
+      {permissionCourse && currentUser && isMobile && (
+        <DesktopOnlyNotice feature="课程权限管理" onBack={() => setPermissionCourse(null)} />
       )}
-      {permissionCourse && currentUser && (
+      {permissionCourse && currentUser && !isMobile && (
         <CoursePermissionsModal
           course={permissionCourse}
           currentUser={currentUser}
@@ -383,7 +390,7 @@ const App: React.FC = () => {
           </div>
         </div>
       )}
-      {isTeacher && missingKeyWarning && !showSettings && (
+      {isTeacher && missingKeyWarning && !showSettings && !isMobile && (
         <div className="bg-amber-100 text-amber-800 px-4 py-2 text-sm flex items-center justify-between shadow-sm sticky top-0 z-50">
           <div className="flex items-center gap-2">
             <AlertTriangle size={16} />
@@ -397,7 +404,15 @@ const App: React.FC = () => {
           </button>
         </div>
       )}
-      {view === 'CREATE_COURSE' ? (
+      {view === 'CREATE_COURSE' && isMobile ? (
+        <DesktopOnlyNotice
+          feature={courseToEdit ? '编辑课程' : '创建新课程'}
+          onBack={() => {
+            setCourseToEdit(null);
+            setView('DASHBOARD');
+          }}
+        />
+      ) : view === 'CREATE_COURSE' ? (
         <CourseCreator
           initialCourse={courseToEdit}
           currentUser={currentUser}

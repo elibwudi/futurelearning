@@ -91,6 +91,22 @@ const CourseLearner: React.FC<CourseLearnerProps> = ({ course, currentUser, onEx
   // 修正（2026-12-11）：原来在 setState 的更新函数里给外部变量赋值，再立即保存这个变量；
   // React 批量更新时更新函数尚未执行，保存的是旧状态，导致“学习中”等状态没有存进数据库。
   // 现在先同步算出新状态，再更新界面并保存；保存后用服务器合并结果同步其他设备的进度。
+  // 移植自独立手机 App（2026-12-11）：页面回到前台时重新读取进度，
+  // 在另一台设备上学过的知识点能及时显示（服务器已按知识点合并，不会把本机进度改回去）
+  useEffect(() => {
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const latest = await getUserProgress(currentUser.id, course.id);
+        if (latest && typeof latest === 'object') setUserProgress((cur) => ({ ...cur, ...latest }));
+      } catch (e) {
+        /* 网络不可用时保持当前显示 */
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [course.id, currentUser.id]);
+
   const updateNodeStatus = useCallback(
     async (nodeId: string, newStatus: NodeStatus) => {
       const next: UserProgress = { ...userProgress };
@@ -163,12 +179,13 @@ const CourseLearner: React.FC<CourseLearnerProps> = ({ course, currentUser, onEx
   return (
     <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
       <header className="h-20 bg-white border-b border-slate-200 px-6 flex items-center justify-between shadow-sm z-10 shrink-0">
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 max-md:gap-2 max-md:min-w-0 max-md:flex-1">
           <button onClick={onExit} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-500">
             <ArrowLeft size={20} />
           </button>
-          <div className="flex flex-col">
-            <h1 className="font-bold text-lg text-slate-800 flex items-center gap-2">
+          {/* 手机上课程名单行省略，不再竖着折成多行（2026-12-11） */}
+          <div className="flex flex-col max-md:min-w-0">
+            <h1 className="font-bold text-lg text-slate-800 flex items-center gap-2 max-md:block max-md:truncate max-md:text-base">
               {currentCourse.title}
               {progressPercent === 100 && <Trophy size={18} className="text-yellow-500 animate-bounce" />}
             </h1>
@@ -222,7 +239,7 @@ const CourseLearner: React.FC<CourseLearnerProps> = ({ course, currentUser, onEx
             height={600}
           />
           {!selectedNode && (
-            <div className="absolute top-8 left-1/2 -translate-x-1/2 bg-white/80 backdrop-blur px-6 py-3 rounded-full shadow-sm border border-slate-200 text-slate-600 pointer-events-none animate-bounce">
+            <div className="absolute top-8 left-1/2 -translate-x-1/2 bg-white/80 backdrop-blur px-6 py-3 rounded-full shadow-sm border border-slate-200 text-slate-600 pointer-events-none animate-bounce max-md:top-3 max-md:px-3 max-md:py-1.5 max-md:text-xs max-md:whitespace-nowrap">
               {'点击 '}
               <span className="text-blue-600 font-bold">蓝色</span>
               {' 节点开始学习'}

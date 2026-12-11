@@ -605,7 +605,8 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
         <h2 className="text-2xl font-bold text-slate-800 pr-12">{node.label}</h2>
         <p className="text-slate-500 text-sm mt-1">{node.description}</p>
         {canEdit && activeTab === 'learn' && !loading && !error && (
-          <div className="absolute top-6 right-6 flex gap-2">
+          // 手机（<768px）上隐藏：编辑类功能只在电脑端操作，且原来会遮住“测验”页签（2026-12-11）
+          <div className="absolute top-6 right-6 flex gap-2 max-md:hidden">
             <label
               className="p-2 text-slate-400 hover:text-blue-600 bg-white border border-slate-200 rounded-full shadow-sm cursor-pointer transition-colors"
               title="上传/替换视屏"
