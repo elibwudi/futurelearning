@@ -228,7 +228,14 @@ const upload = multer({
     limits: { fileSize: 2048 * 1024 * 1024 } // 2GB limit
 });
 
-app.post('/api/upload/video', authenticateToken, upload.single('file'), (req, res) => {
+// 权限修正（2026-12-11）：上传文件只允许教师和管理员；在 multer 之前检查，学生的文件不会落盘
+function requireStaff(req, res, next) {
+    const role = req.user && req.user.role;
+    if (role === 'teacher' || role === 'admin') return next();
+    return res.status(403).json({ error: '只有教师和管理员可以上传文件。' });
+}
+
+app.post('/api/upload/video', authenticateToken, requireStaff, upload.single('file'), (req, res) => {
     if (!req.file) {
         return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -268,7 +275,7 @@ const imageUpload = multer({
     }
 });
 
-app.post('/api/upload/image', authenticateToken, imageUpload.single('file'), (req, res) => {
+app.post('/api/upload/image', authenticateToken, requireStaff, imageUpload.single('file'), (req, res) => {
     if (!req.file) {
         return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -595,7 +602,12 @@ app.get('/api/cache/:courseId/:nodeId/:type', (req, res) => {
     const { courseId, nodeId, type } = req.params;
     const user = optionalUser(req);
     if ((type === 'textbook_map' || type === 'textbook_meta') && !isStaff(user)) return res.json({ found: false });
-    prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } })
+    // 权限修正（2026-12-11）：隐藏课程的讲义、题库等只对教师和管理员开放
+    (isStaff(user) ? Promise.resolve(null) : prisma.course.findUnique({ where: { id: courseId }, select: { status: true } }))
+        .then(course => {
+            if (course && course.status === 'hidden') return null;
+            return prisma.contentCache.findUnique({ where: { courseId_nodeId_type: { courseId, nodeId, type } }, select: { data: true } });
+        })
         .then(row => {
             if (!row) return res.json({ found: false });
             const data = (type === 'quiz_pool' && !isStaff(user)) ? stripQuizSources(row.data) : row.data;
@@ -758,12 +770,12 @@ function startImportWorker(jobId) {
         env: { ...process.env, NODE_PATH: '/opt/fl1202/server/node_modules' } });
     p.unref();
 }
-async function createImportJob(req, kind, source, title) {
+async function createImportJob(req, kind, source, title, mode = 'full', courseId = null, dataDir = null) {
     const active = (await prisma.$queryRaw`SELECT count(*)::int AS n FROM import_job WHERE user_id = ${req.user.id} AND status IN ('queued','running')`)[0].n;
     if (active >= 2) { const e = new Error('您已有 2 个导入任务在进行中，请等它们完成后再提交。'); e.status = 429; throw e; }
     const id = 'imp_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-    await prisma.$executeRaw`INSERT INTO import_job (id, user_id, user_name, kind, source, title, status, stage, progress)
-        VALUES (${id}, ${req.user.id}, ${req.user.name || req.user.username || ''}, ${kind}, ${source}, ${title || ''}, 'queued', '排队中', 0)`;
+    await prisma.$executeRaw`INSERT INTO import_job (id, user_id, user_name, kind, source, title, status, stage, progress, mode, course_id, data_dir)
+        VALUES (${id}, ${req.user.id}, ${req.user.name || req.user.username || ''}, ${kind}, ${source}, ${title || ''}, 'queued', '排队中', 0, ${mode}, ${courseId}, ${dataDir})`;
     return id;
 }
 
@@ -776,7 +788,7 @@ app.post('/api/import/pdf', authenticateToken, (req, res) => {
             const fd = fs.openSync(req.file.path, 'r'); const head = Buffer.alloc(5); fs.readSync(fd, head, 0, 5, 0); fs.closeSync(fd);
             if (head.toString() !== '%PDF-') { fs.unlinkSync(req.file.path); return res.status(400).json({ error: '文件不是有效的 PDF' }); }
             const title = String(req.body.title || '').trim().slice(0, 60);
-            const id = await createImportJob(req, 'pdf', req.file.originalname.slice(0, 200), title);
+            const id = await createImportJob(req, 'pdf', req.file.originalname.slice(0, 200), title, req.body.mode === 'graph' ? 'graph' : 'full');
             const dir = path.join(IMPORT_ROOT, id); fs.mkdirSync(dir, { recursive: true });
             fs.renameSync(req.file.path, path.join(dir, 'source.pdf'));
             startImportWorker(id);
@@ -791,7 +803,36 @@ app.post('/api/import/repo', authenticateToken, async (req, res) => {
     const title = String((req.body || {}).title || '').trim().slice(0, 60);
     if (!/^https:\/\/(github\.com|gitee\.com)\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(url)) return res.status(400).json({ error: '请填写 GitHub 或 Gitee 的公开仓库地址，例如 https://github.com/用户名/仓库名' });
     try {
-        const id = await createImportJob(req, 'repo', url.replace(/\/$/, ''), title);
+        const id = await createImportJob(req, 'repo', url.replace(/\/$/, ''), title, (req.body || {}).mode === 'graph' ? 'graph' : 'full');
+        startImportWorker(id);
+        res.json({ id });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }
+});
+
+// 课程的教材解析数据是否可用（决定“一键生成全课内容”走全书流程还是原流程）
+app.get('/api/import/textbook/:courseId', authenticateToken, async (req, res) => {
+    const { courseId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const src = (await prisma.$queryRaw`SELECT data_dir FROM import_job WHERE course_id = ${courseId} AND data_dir IS NOT NULL ORDER BY created_at DESC LIMIT 1`)[0];
+        const legacy = !!(await cacheGet(courseId, '__course__', 'textbook_map'));
+        const job = (await prisma.$queryRaw`SELECT id, kind, status, stage, progress, message FROM import_job WHERE course_id = ${courseId} ORDER BY created_at DESC LIMIT 1`)[0] || null;
+        res.json({ available: !!(src && fs.existsSync(path.join(src.data_dir, 'sections.json'))), legacy, job });
+    } catch (e) { console.error('import textbook', e.message); res.status(500).json({ error: '读取失败' }); }
+});
+
+// 按当前（教师修剪后的）图谱，依据教材生成全课内容。scope: missing（默认，只补缺）| all（全部重新生成）
+app.post('/api/import/generate/:courseId', authenticateToken, async (req, res) => {
+    const { courseId } = req.params;
+    try {
+        if (!(await canReviewCourse(req.user, courseId))) return res.sendStatus(403);
+        const src = (await prisma.$queryRaw`SELECT data_dir FROM import_job WHERE course_id = ${courseId} AND data_dir IS NOT NULL ORDER BY created_at DESC LIMIT 1`)[0];
+        if (!src || !fs.existsSync(path.join(src.data_dir, 'sections.json'))) return res.status(404).json({ error: '这门课没有教材解析数据，无法按教材生成内容。' });
+        const running = (await prisma.$queryRaw`SELECT count(*)::int AS n FROM import_job WHERE course_id = ${courseId} AND kind = 'gen' AND status IN ('queued','running')`)[0].n;
+        if (running) return res.status(409).json({ error: '这门课已有生成任务在进行中。' });
+        const c = await prisma.course.findUnique({ where: { id: courseId }, select: { title: true } });
+        const scope = (req.body || {}).scope === 'all' ? 'all' : 'missing';
+        const id = await createImportJob(req, 'gen', scope, c ? c.title : '', 'full', courseId, src.data_dir);
         startImportWorker(id);
         res.json({ id });
     } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : '提交失败' }); }
@@ -819,7 +860,9 @@ app.get('/api/import/jobs/:id', authenticateToken, async (req, res) => {
 // --- Course Permissions Routes (Multi-Teacher Support) ---
 
 // Get all teachers with permission for a course
-app.get('/api/courses/:id/permissions', (req, res) => {
+app.get('/api/courses/:id/permissions', authenticateToken, (req, res) => {
+    // 权限修正（2026-12-11）：课程授权名单只对教师和管理员开放
+    if (!isStaff(req.user)) return res.sendStatus(403);
     const courseId = req.params.id;
 
     prisma.coursePermission.findMany({
@@ -953,6 +996,8 @@ app.get('/api/courses/:id', (req, res) => {
 
     prisma.course.findUnique({ where: { id: req.params.id } }).then(row => {
         if (!row) return res.status(404).json({ error: "Course not found" });
+        // 权限修正（2026-12-11）：隐藏课程只对教师和管理员开放
+        if (row.status === 'hidden' && role !== 'teacher' && role !== 'admin') return res.status(404).json({ error: "Course not found" });
         row.createdAt = row.createdAt.getTime();
         
         let parsedGraph = { nodes: [], edges: [] };
@@ -989,33 +1034,59 @@ app.put('/api/courses/:id/visibility', authenticateToken, (req, res) => {
     }).catch(err => res.status(500).json({ error: err.message }));
 });
 
-app.post('/api/courses', authenticateToken, (req, res) => {
-    const { id, title, description, rawText, graphData, createdAt, status, authorId } = req.body;
+// 权限修正（2026-12-11）：
+// - 保存已有课程时不改写作者（原来课程团队成员保存后作者会变成他自己）
+// - 区分负责人与成员：创建者、管理员、owner 可修改课程信息和图谱结构；
+//   member 只能编辑教学资源（讲义、题库、节点视频），不能改课程名称/简介/教材原文/状态/图谱结构
+// - 只有创建者或管理员可以修改课程状态（可见性）
+function stableStr(v) {
+    if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}';
+    return JSON.stringify(v);
+}
+function graphStructure(value) {
+    let g; try { g = typeof value === 'string' ? JSON.parse(value) : value; } catch (e) { g = null; }
+    g = g || { nodes: [], edges: [] };
+    const nodes = (g.nodes || []).map(({ videoUrl, x, y, fx, fy, vx, vy, index, ...rest }) => rest).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const edges = (g.edges || []).map(e => ({ ...e, source: e.source && typeof e.source === 'object' ? e.source.id : e.source, target: e.target && typeof e.target === 'object' ? e.target.id : e.target, index: undefined }))
+        .map(stableStr).sort();
+    return stableStr({ nodes, edges });
+}
+function memberChangesStructure(before, after) {
+    return ['title', 'description', 'rawText', 'status'].some(k => after[k] !== undefined && after[k] !== before[k])
+        || (after.graphData !== undefined && graphStructure(before.graphData) !== graphStructure(after.graphData));
+}
+
+app.post('/api/courses', authenticateToken, async (req, res) => {
+    const body = req.body || {};
+    const { id, title, description, rawText, graphData, createdAt, status, authorId } = body;
     const { id: userId, role } = req.user;
-
-    prisma.course.findUnique({ where: { id }, select: { authorId: true } }).then(row => {
-        if (row) {
+    try {
+        if (!id || typeof id !== 'string') return res.status(400).json({ error: '课程编号不能为空。' });
+        const old = await prisma.course.findUnique({ where: { id }, select: { authorId: true, title: true, description: true, rawText: true, graphData: true, status: true } });
+        if (old) {
             const isAdmin = role === 'admin' || (userId === 't1' && role === 'teacher');
-            if (isAdmin || row.authorId === userId) return saveCourse();
-            
-            prisma.coursePermission.findFirst({ where: { courseId: id, userId } }).then(permRow => {
-                if (!permRow) return res.status(403).json({ error: "Permission denied." });
-                saveCourse();
-            }).catch(err => res.status(500).json({ error: err.message }));
-        } else {
-            if (role !== 'teacher' && role !== 'admin') return res.sendStatus(403);
-            saveCourse();
+            const isAuthor = old.authorId === userId;
+            let level = null;
+            if (!isAdmin && !isAuthor) {
+                const perm = await prisma.coursePermission.findFirst({ where: { courseId: id, userId } });
+                if (!perm) return res.status(403).json({ error: "Permission denied." });
+                level = perm.permissionLevel || 'member';
+            }
+            if (level === 'member' && memberChangesStructure(old, body))
+                return res.status(403).json({ error: '课程团队成员只能编辑教学资源（讲义、题库、节点视频），不能修改课程信息或图谱结构。如需修改，请联系课程负责人。' });
+            if (!isAdmin && !isAuthor && status !== undefined && status !== old.status)
+                return res.status(403).json({ error: '只有课程创建者或管理员可以调整课程状态。' });
+            await prisma.course.update({ where: { id }, data: { title, description, rawText, graphData, status: status || old.status || 'draft' } });
+            return res.json({ message: "Saved", id });
         }
-
-        function saveCourse() {
-            prisma.course.upsert({
-                where: { id },
-                update: { title, description, rawText, graphData, status: status || 'draft', authorId: authorId || userId },
-                create: { id, title, description, rawText, graphData, createdAt: new Date(createdAt), status: status || 'draft', authorId: authorId || userId }
-            }).then(result => res.json({ message: "Saved", id: result.id }))
-              .catch(err => res.status(400).json({ error: err.message }));
-        }
-    }).catch(err => res.status(500).json({ error: err.message }));
+        if (role !== 'teacher' && role !== 'admin') return res.sendStatus(403);
+        const created = await prisma.course.create({ data: { id, title, description, rawText, graphData, createdAt: new Date(createdAt || Date.now()), status: status || 'draft',
+            authorId: (role === 'admin' && authorId) ? authorId : userId } });
+        res.json({ message: "Saved", id: created.id });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 app.delete('/api/courses/:id', authenticateToken, (req, res) => {
@@ -1025,12 +1096,9 @@ app.delete('/api/courses/:id', authenticateToken, (req, res) => {
     prisma.course.findUnique({ where: { id: req.params.id }, select: { authorId: true } }).then(row => {
         if (!row) return res.status(404).json({ error: "Course not found" });
         const isAdmin = qRole === 'admin' || (qUserId === 't1' && qRole === 'teacher');
+        // 权限修正（2026-12-11）：删除课程只允许创建者或管理员，课程团队成员不能删除
         if (isAdmin || row.authorId === qUserId) return deleteCourse();
-
-        prisma.coursePermission.findFirst({ where: { courseId: req.params.id, userId: qUserId } }).then(permRow => {
-            if (!permRow) return res.status(403).json({ error: "Permission denied." });
-            deleteCourse();
-        }).catch(err => res.status(500).json({ error: err.message }));
+        return res.status(403).json({ error: '只有课程创建者或管理员可以删除课程。' });
 
         function deleteCourse() {
             prisma.coursePermission.deleteMany({ where: { courseId: req.params.id } }).then(() => {
@@ -1058,17 +1126,43 @@ app.get('/api/progress/:userId/:courseId', authenticateToken, (req, res) => {
         .catch(err => res.status(400).json({ error: err.message }));
 });
 
-app.post('/api/progress', authenticateToken, (req, res) => {
+// 学习进度按知识点合并（2026-12-11）：原来整份替换，手机和电脑同时学习时会互相覆盖。
+// 现在逐个知识点合并：客户端上传的“未解锁/可学习”是本地推算出的初始状态，不能覆盖库里已有的
+// “学习中/需复习/已掌握”；“学习中”不覆盖“需复习/已掌握”；其余按上传为准（如测验失败转为需复习）。attempts 取较大值。
+const PROGRESS_RANK = { LOCKED: 0, AVAILABLE: 1, LEARNING: 2, REMEDIATION: 3, MASTERED: 4 };
+function mergeProgress(stored, incoming) {
+    const out = { ...(stored && typeof stored === 'object' ? stored : {}) };
+    for (const [nodeId, val] of Object.entries(incoming || {})) {
+        if (!val || typeof val !== 'object') continue;
+        const old = out[nodeId];
+        if (!old) { out[nodeId] = val; continue; }
+        const inRank = PROGRESS_RANK[val.status] ?? 0, oldRank = PROGRESS_RANK[old.status] ?? 0;
+        // 初始状态不覆盖学习过的状态；“学习中”不覆盖“需复习/已掌握”（另一端已有更新结果）
+        const keepOld = (inRank <= 1 && oldRank >= 2) || (val.status === 'LEARNING' && oldRank >= 3);
+        out[nodeId] = { ...old, ...(keepOld ? {} : val), status: keepOld ? old.status : val.status,
+            attempts: Math.max(Number(old.attempts) || 0, Number(val.attempts) || 0) };
+    }
+    return out;
+}
+
+app.post('/api/progress', authenticateToken, async (req, res) => {
     const { userId, courseId, data } = req.body;
     // Security: Only allow saving own progress
     if (req.user.id !== userId) return res.sendStatus(403);
-
-    prisma.progress.upsert({
-        where: { userId_courseId: { userId, courseId } },
-        update: { data },
-        create: { userId, courseId, data }
-    }).then(() => res.json({ message: "Saved" }))
-      .catch(err => res.status(400).json({ error: err.message }));
+    if (!courseId || !data || typeof data !== 'object' || Array.isArray(data)) return res.status(400).json({ error: '进度数据无效。' });
+    try {
+        // 在事务里读-合并-写，并对该行加锁，避免两端并发保存时的读写交错
+        const merged = await prisma.$transaction(async (tx) => {
+            const rows = await tx.$queryRaw`SELECT data FROM progress WHERE "userId" = ${userId} AND "courseId" = ${courseId} FOR UPDATE`;
+            const stored = rows[0] ? (typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data) : null;
+            const next = mergeProgress(stored, data);
+            await tx.progress.upsert({ where: { userId_courseId: { userId, courseId } }, update: { data: next }, create: { userId, courseId, data: next } });
+            return next;
+        });
+        res.json({ message: "Saved", data: merged });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 app.get('*', (req, res) => {

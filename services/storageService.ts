@@ -106,8 +106,9 @@ export const updateMyPassword = async (userId: string, oldPassword: string, newP
 export const getUserProgress = async (userId: string, courseId: string): Promise<UserProgress> =>
   await apiCall(`/progress/${userId}/${courseId}`);
 
-export const saveUserProgress = async (userId: string, courseId: string, progress: UserProgress): Promise<void> => {
-  await apiCall('/progress', {
+// 返回服务器按知识点合并后的进度（2026-12-11）；旧服务器无此字段时返回 null
+export const saveUserProgress = async (userId: string, courseId: string, progress: UserProgress): Promise<UserProgress | null> => {
+  const res: any = await apiCall('/progress', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -118,6 +119,7 @@ export const saveUserProgress = async (userId: string, courseId: string, progres
       data: progress,
     }),
   });
+  return res && res.data && typeof res.data === 'object' ? res.data : null;
 };
 
 const STORAGE_KEY_USER_ID = 'cognitive_map_identity_FINAL_SECURE_v1';

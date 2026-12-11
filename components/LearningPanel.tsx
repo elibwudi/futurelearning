@@ -166,11 +166,21 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
     }
   };
 
+  // 只在对话真正进行时滚到对话末尾；进入知识点时只有 AI 导师的一条问候语，
+  // 此时不滚动，保证页面停在讲义开头（2026-12-09 修正：原来一进入就跳到页面末尾）
   useEffect(() => {
+    if (chatHistory.length <= 1) return;
     chatEndRef.current?.scrollIntoView({
       behavior: 'smooth',
+      block: 'nearest',
     });
   }, [chatHistory]);
+
+  // 切换知识点时，内容区回到顶部
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [node.id]);
 
   const resetQuizState = () => {
     setQuizQuestions([]);
@@ -595,7 +605,8 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
         <h2 className="text-2xl font-bold text-slate-800 pr-12">{node.label}</h2>
         <p className="text-slate-500 text-sm mt-1">{node.description}</p>
         {canEdit && activeTab === 'learn' && !loading && !error && (
-          <div className="absolute top-6 right-6 flex gap-2">
+          // 手机（<768px）上隐藏：编辑类功能只在电脑端操作，且原来会遮住“测验”页签（2026-12-11）
+          <div className="absolute top-6 right-6 flex gap-2 max-md:hidden">
             <label
               className="p-2 text-slate-400 hover:text-blue-600 bg-white border border-slate-200 rounded-full shadow-sm cursor-pointer transition-colors"
               title="上传/替换视屏"
@@ -688,7 +699,7 @@ const LearningPanel: React.FC<LearningPanelProps> = ({
           {' 测验'}
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto p-6 bg-white">
+      <div ref={contentRef} className="flex-1 overflow-y-auto p-6 bg-white">
         {error ? (
           <div className="h-full flex flex-col items-center justify-center text-red-500 p-4 text-center">
             <AlertTriangle size={32} className="mb-2 opacity-50" />

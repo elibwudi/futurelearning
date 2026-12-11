@@ -33,6 +33,13 @@ function run(cmd, args, opts = {}) {
 const du = (dir) => { let n = 0; const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else n += fs.statSync(f).size; } }; walk(dir); return n; };
 const cp = (src, dst) => { fs.mkdirSync(dst, { recursive: true }); for (const e of fs.readdirSync(src, { withFileTypes: true })) { const s = path.join(src, e.name), d = path.join(dst, e.name); if (e.isDirectory()) cp(s, d); else if (!e.name.endsWith('.md')) fs.copyFileSync(s, d); } };
 
+// 大模型接口的常见错误，换成老师看得懂的提示
+function aiError(out) {
+  if (/HTTP 402|Insufficient Balance|insufficient_balance/i.test(out)) return '大模型账户余额不足（DeepSeek 返回 402）。请管理员充值，或在“系统设置”中更换模型/API Key 后重试。';
+  if (/HTTP 401|Authentication|invalid api key|invalid_api_key/i.test(out)) return '大模型 API Key 无效或已过期。请管理员在“系统设置”中更新 API Key 后重试。';
+  if (/HTTP 429|rate limit/i.test(out)) return '大模型接口调用过于频繁，请稍后重试。';
+  return null;
+}
 async function fail(status, message) { await upd({ status, message }); log(`${status}: ${message}`); await db.end(); process.exit(0); }
 
 async function main() {
@@ -48,6 +55,22 @@ async function main() {
     await new Promise(r => setTimeout(r, 15000));
   }
   await upd({ status: 'running', stage: '准备', progress: 2, message: '' });
+
+  // 按教师修剪后的图谱生成全课内容（kind='gen'，source = 'missing' | 'all'）
+  if (job.kind === 'gen') {
+    const cid = job.course_id, dataDir = job.data_dir;
+    if (!cid || !dataDir || !fs.existsSync(`${dataDir}/sections.json`)) return fail('failed', '找不到这门课的教材解析数据，无法按教材生成内容。');
+    const c = (await db.query('SELECT title FROM courses WHERE id=$1', [cid])).rows[0];
+    if (!c) return fail('failed', '课程不存在。');
+    const metaRow = (await db.query(`SELECT data FROM content_cache WHERE "courseId"=$1 AND "nodeId"='__course__' AND type='textbook_meta'`, [cid])).rows[0];
+    const meta = metaRow ? JSON.parse(metaRow.data) : {};
+    const env = { SITE: meta.siteUrl || '', COURSE_TITLE: c.title.replace(/（教材版）$/, '') };
+    await upd({ stage: '为新增知识点对应教材', progress: 5 });
+    const r = await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, 'x', 'map'], { env, timeout: 900000 });
+    if (r.code !== 0) return fail('failed', aiError(r.out) || '知识点与教材对应失败，请稍后重试。');
+    await generateContent(cid, dataDir, job.user_id, env, job.source !== 'all', 10);
+    await db.end(); return;
+  }
 
   let pdfPath = null, dataDir = `${W}/data`, kind = null, site = '', repoDir = null;
   if (job.kind === 'repo') {
@@ -100,27 +123,39 @@ async function main() {
   await upd({ stage: '构建知识图谱', progress: 20 });
   const env = { SITE: site, COURSE_TITLE: title };
   r = await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, tok, 'graph'], { env, timeout: 900000 });
-  if (r.code !== 0) return fail('failed', '知识图谱构建失败，请稍后重试。');
-  await upd({ course_id: cid });
+  if (r.code !== 0) return fail('failed', aiError(r.out) || '知识图谱构建失败，请稍后重试。');
+  await upd({ course_id: cid, data_dir: dataDir });
   const nodes = (await db.query('SELECT jsonb_array_length("graphData"->\'nodes\') n FROM courses WHERE id=$1', [cid])).rows[0].n;
+  if (job.mode === 'graph') {   // 只生成图谱：交给教师修剪，之后在“创建新课程”页点“一键生成全课内容”
+    await upd({ status: 'graph_ready', stage: '图谱已生成', progress: 100, message: `知识图谱已生成：${nodes} 个知识点。请根据教学对象修剪图谱，然后点“一键生成全课内容”。` });
+    await db.end(); return;
+  }
+  await generateContent(cid, dataDir, job.user_id, env, false, 25);
+  await db.end();
+}
 
-  await upd({ stage: '生成讲义和题库', progress: 25, message: `知识图谱 ${nodes} 个知识点，正在逐个生成讲义和题库` });
-  let done = 0;
-  r = await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, tok, 'gen'], { env, timeout: 7200000,
-    onLine: l => { if (/ ok \{/.test(l)) { done++; upd({ progress: 25 + Math.round(done / nodes * 68), message: `已生成 ${done}/${nodes} 个知识点` }).catch(() => {}); } } });
-  const rep = JSON.parse(fs.readFileSync(`${dataDir}/report-${cid}.json`, 'utf8'));
+async function generateContent(cid, dataDir, userId, env, onlyMissing, startPct) {
+  const nodes = (await db.query('SELECT jsonb_array_length("graphData"->\'nodes\') n FROM courses WHERE id=$1', [cid])).rows[0].n;
+  await upd({ stage: '生成讲义和题库', progress: startPct, message: `知识图谱 ${nodes} 个知识点，正在依据教材逐个生成讲义和题库` });
+  let done = 0, todo = nodes;
+  await run('node', [`${T}/import_generate.js`, cid, dataDir, userId, 'x', 'gen'], { env: { ...env, ONLY_MISSING: onlyMissing ? '1' : '0' }, timeout: 7200000,
+    onLine: l => {
+      const m = l.match(/ gen todo (\d+)/); if (m) todo = Math.max(1, Number(m[1]));
+      if (/ ok \{/.test(l)) { done++; upd({ progress: startPct + Math.round(done / todo * (93 - startPct)), message: `已生成 ${done}/${todo} 个知识点` }).catch(() => {}); }
+    } });
+  const repf = `${dataDir}/report-${cid}.json`;
+  const rep = fs.existsSync(repf) ? JSON.parse(fs.readFileSync(repf, 'utf8')) : [];
   const failed = rep.filter(x => x.error).map(x => x.id);
   if (failed.length) {
     await upd({ stage: '重试失败的知识点', progress: 94 });
-    await run('node', [`${T}/import_generate.js`, cid, dataDir, job.user_id, tok, 'gen', ...failed], { env, timeout: 1800000 });
+    await run('node', [`${T}/import_generate.js`, cid, dataDir, userId, 'x', 'gen', ...failed], { env: { ...env, ONLY_MISSING: '0' }, timeout: 1800000 });
   }
   if (fs.existsSync(`${dataDir}/sims.json`) && JSON.parse(fs.readFileSync(`${dataDir}/sims.json`, 'utf8')).length) {
     await upd({ stage: '嵌入交互动画', progress: 97 });
     await run('node', [`${T}/add_sims.js`, cid, `${dataDir}/sims.json`], { timeout: 600000 });
   }
   const st = (await db.query(`SELECT count(*) FILTER (WHERE type='lesson')::int l, count(*) FILTER (WHERE type='quiz_pool')::int q FROM content_cache WHERE "courseId"=$1`, [cid])).rows[0];
-  await upd({ status: 'done', stage: '完成', progress: 100, message: `已生成 ${nodes} 个知识点：讲义 ${st.l} 篇、题库 ${st.q} 组。课程处于隐藏状态，请在审核页核对后发布。` });
-  await db.end();
+  await upd({ status: 'done', stage: '完成', progress: 100, message: `全课内容已生成：${nodes} 个知识点，讲义 ${st.l} 篇、题库 ${st.q} 组。课程处于隐藏状态，请在审核页核对后发布。` });
 }
 
 main().catch(async e => {

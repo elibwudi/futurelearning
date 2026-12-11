@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { generateGraphFromText, generateLessonContent, generateQuizSession } from '../services/geminiService';
+import { generateLessonContent, generateQuizSession } from '../services/geminiService';
 import { extractTextFromPdf } from '../services/pdfService';
-import { saveCourse } from '../services/storageService';
+import { saveCourse, getCourseById } from '../services/storageService';
 import ForceGraph from './ForceGraph';
+import TextbookImportPanel, { importApi } from './TextbookImportPanel';
 import { KnowledgeGraphData, Course, GraphNode, GraphEdge, User } from '../types';
 import {
   Bot,
@@ -33,14 +34,15 @@ interface CourseCreatorProps {
 
 type TabMode = 'SOURCE' | 'EDITOR';
 type EditorTab = 'NODES' | 'EDGES';
-type GenerationMode = 'AUTO' | 'MANUAL';
+// TEXTBOOK：教材全书解析（服务器后台）；MANUAL：手工导入 JSON。原“AI 自动生成”（只分析文本开头部分）已于 2026-12-09 停用
+type GenerationMode = 'TEXTBOOK' | 'MANUAL';
 
 const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUser, onBack, onSave }) => {
   const [activeTab, setActiveTab] = useState<TabMode>('SOURCE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [inputText, setInputText] = useState('');
-  const [genMode, setGenMode] = useState<GenerationMode>('AUTO');
+  const [genMode, setGenMode] = useState<GenerationMode>(initialCourse ? 'MANUAL' : 'TEXTBOOK');
   const [manualJson, setManualJson] = useState('');
   const [graphData, setGraphData] = useState<KnowledgeGraphData>({
     nodes: [],
@@ -59,6 +61,11 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
     total: 0,
     currentNode: '',
   });
+  // 教材全书解析：导入后得到的课程 id、该课程是否有教材解析数据、后台生成任务进度
+  const [importedCourseId, setImportedCourseId] = useState<string | null>(null);
+  const [textbook, setTextbook] = useState<{ available: boolean; legacy: boolean } | null>(null);
+  const [serverJob, setServerJob] = useState<{ stage?: string; progress?: number; message?: string } | null>(null);
+  const courseIdNow = importedCourseId || initialCourse?.id || null;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nodeRefs = useRef<{
     [key: string]: HTMLDivElement | null;
@@ -66,6 +73,9 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
 
   useEffect(() => {
     if (!initialCourse) return;
+    importApi(`/import/textbook/${encodeURIComponent(initialCourse.id)}`)
+      .then((d) => setTextbook({ available: !!d.available, legacy: !!d.legacy }))
+      .catch(() => setTextbook(null));
     setTitle(initialCourse.title);
     setDescription(initialCourse.description);
     setInputText(initialCourse.rawText || '');
@@ -98,28 +108,6 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
     }
   };
 
-  const handleGenerateGraph = async () => {
-    if (inputText.trim()) {
-      setLoading(true);
-      try {
-        const data = await generateGraphFromText(inputText);
-        setGraphData(data);
-        setActiveTab('EDITOR');
-      } catch (error) {
-        console.error(error);
-        const msg = error.message || '未知错误';
-        alert(`生成图谱失败: ${msg}
-
-可能原因：
-1. API Key 未配置或无效。
-2. 网络连接问题（Google API 无法访问）。
-3. 文本过长导致超时。`);
-      } finally {
-        setLoading(false);
-      }
-    }
-  };
-
   const handleManualParse = () => {
     if (!manualJson.trim()) {
       alert('请输入 JSON 内容');
@@ -146,6 +134,68 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // 第一步完成：把服务器生成的图谱载入编辑区，供教师修剪
+  const handleGraphReady = async (courseId: string) => {
+    try {
+      const c = await getCourseById(courseId, currentUser.id, currentUser.role);
+      setImportedCourseId(courseId);
+      setTextbook({ available: true, legacy: true });
+      if (!title) setTitle(c.title);
+      setDescription(c.description || '');
+      setInputText(c.rawText || '');
+      setGraphData(c.graphData);
+      setActiveTab('EDITOR');
+      alert(`知识图谱已生成：${c.graphData.nodes.length} 个知识点。\n\n请根据教学对象增删、修改知识点和先修关系，然后点右上角“一键生成全课内容”。\n课程目前处于隐藏状态，学生看不到。`);
+    } catch (e: any) {
+      alert('读取生成的图谱失败：' + (e.message || '未知错误'));
+    }
+  };
+
+  // 第二步：按当前图谱，由服务器依据教材生成全课内容
+  const handleTextbookGenerate = async () => {
+    const id = courseIdNow;
+    if (!id) return;
+    if (!window.confirm(`将依据教材为当前图谱的 ${graphData.nodes.length} 个知识点生成讲义和题库（已有内容的知识点会保留，不覆盖）。\n\n先保存当前图谱，然后在服务器后台生成，约需 10–20 分钟。确认开始吗？`)) return;
+    try {
+      setServerJob({ stage: '保存图谱', progress: 0 });
+      const draft: Course = {
+        id,
+        title,
+        description: description || '无描述',
+        rawText: inputText,
+        graphData,
+        createdAt: initialCourse ? initialCourse.createdAt : Date.now(),
+        status: initialCourse?.status || 'hidden',
+      };
+      await saveCourse(draft, currentUser.id, currentUser.role);
+      const { id: jobId } = await importApi(`/import/generate/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'missing' }),
+      });
+      const poll = async () => {
+        try {
+          const j = await importApi(`/import/jobs/${encodeURIComponent(jobId)}`);
+          setServerJob({ stage: j.stage, progress: j.progress, message: j.message });
+          if (j.status === 'done') {
+            setTimeout(() => { window.location.href = `/review.html?course=${encodeURIComponent(id)}`; }, 1500);
+            return;
+          }
+          if (j.status === 'failed' || j.status === 'rejected') {
+            alert('生成失败：' + (j.message || '未知错误'));
+            setServerJob(null);
+            return;
+          }
+        } catch (e) { /* 网络抖动时继续轮询 */ }
+        setTimeout(poll, 3000);
+      };
+      poll();
+    } catch (e: any) {
+      alert('提交失败：' + (e.message || '未知错误'));
+      setServerJob(null);
+    }
+  };
+
   const handleSaveCourse = async (markAsReady: boolean = false) => {
     if (!graphData.nodes.length || !title) return;
     if (!inputText.trim()) {
@@ -153,9 +203,10 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
       return;
     }
     setSaving(true);
-    const id = initialCourse ? initialCourse.id : 'c' + Date.now();
+    const id = courseIdNow || 'c' + Date.now();
     const createdAt = initialCourse ? initialCourse.createdAt : Date.now();
-    const currentStatus = markAsReady ? 'ready' : initialCourse?.status || 'draft';
+    // 教材导入的新课程在审核前保持隐藏
+    const currentStatus = markAsReady ? 'ready' : initialCourse?.status || (importedCourseId ? 'hidden' : 'draft');
     const newCourse: Course = {
       id,
       title,
@@ -177,6 +228,11 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
   };
 
   const handleOneClickInit = async () => {
+    if (textbook?.available) return handleTextbookGenerate();
+    if (textbook?.legacy) {
+      alert('这门课的讲义和题库已由早期的教材批量流程依据教材生成。\n如需为新增的知识点补充内容，请联系管理员处理，以免覆盖依据教材生成的内容。');
+      return;
+    }
     if (!inputText.trim()) {
       alert('无法初始化：缺少教材原文内容。');
       return;
@@ -359,6 +415,27 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
 
   return (
     <div className="h-screen flex flex-col bg-white relative">
+      {serverJob && (
+        <div className="fixed inset-0 bg-white/90 backdrop-blur z-50 flex items-center justify-center p-8">
+          <div className="w-full max-w-lg text-center">
+            <div className="mx-auto mb-6 w-20 h-20 relative">
+              <div className="absolute inset-0 rounded-full border-4 border-slate-100" />
+              <div className="absolute inset-0 rounded-full border-4 border-emerald-500 border-t-transparent animate-spin" />
+              <Bot size={32} className="absolute inset-0 m-auto text-emerald-600" />
+            </div>
+            <h3 className="text-2xl font-bold text-slate-800 mb-2">正在依据教材生成全课内容</h3>
+            <p className="text-slate-500 mb-6">服务器正在为每个知识点检索对应的教材原文，生成讲义（含插图）和题库。完成后自动转到教材审核页。</p>
+            <div className="bg-slate-100 rounded-full h-4 overflow-hidden mb-2">
+              <div className="bg-emerald-500 h-full transition-all duration-500" style={{ width: `${serverJob.progress || 0}%` }} />
+            </div>
+            <div className="flex justify-between text-sm font-medium">
+              <span className="text-emerald-600 truncate max-w-[320px]">{serverJob.message || serverJob.stage}</span>
+              <span className="text-slate-400">{serverJob.progress || 0}%</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-6">可以关闭此页面，生成会在后台继续；稍后到“教材审核”页查看结果。</p>
+          </div>
+        </div>
+      )}
       {isBatchProcessing && (
         <div className="fixed inset-0 bg-white/90 backdrop-blur z-50 flex items-center justify-center p-8 cursor-wait">
           <div className="w-full max-w-lg text-center">
@@ -421,9 +498,9 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
           {activeTab === 'EDITOR' && graphData.nodes.length > 0 && (
             <button
               onClick={handleOneClickInit}
-              disabled={saving || isBatchProcessing}
+              disabled={saving || isBatchProcessing || !!serverJob}
               className="bg-emerald-50 text-emerald-600 border border-emerald-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-100 hover:border-emerald-300 shadow-sm transition-all mr-2"
-              title="自动生成所有节点的讲义和题库"
+              title={textbook?.available ? '依据教材为当前图谱的每个知识点生成讲义和题库' : '自动生成所有节点的讲义和题库'}
             >
               <Zap size={16} />
               一键生成全课内容
@@ -469,6 +546,7 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                 </div>
               </div>
               <hr className="border-slate-200" />
+              {genMode !== 'TEXTBOOK' && (<>
               <div className="space-y-2 flex-col flex h-48 shrink-0">
                 <div className="flex justify-between items-center">
                   <label className="block text-sm font-medium text-slate-700">教材内容 (AI 教学基础)</label>
@@ -507,15 +585,17 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                 />
               </div>
               <hr className="border-slate-200" />
+              </>)}
               <div className="flex-1 flex flex-col">
-                <label className="block text-sm font-medium text-slate-700 mb-3">图谱生成方式</label>
+                <label className="block text-sm font-medium text-slate-700 mb-3">课程生成方式</label>
                 <div className="flex p-1 bg-slate-200 rounded-lg mb-4">
                   <button
-                    onClick={() => setGenMode('AUTO')}
-                    className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${genMode === 'AUTO' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                    onClick={() => setGenMode('TEXTBOOK')}
+                    className={`flex-1 py-1.5 text-sm font-medium rounded-md flex items-center justify-center gap-1 transition-all ${genMode === 'TEXTBOOK' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                    title="服务器通读整本教材，生成知识图谱、讲义和题库（推荐）"
                   >
-                    <Bot size={16} />
-                    {' AI 自动生成'}
+                    <Sparkles size={16} />
+                    {' 教材全书解析'}
                   </button>
                   <button
                     onClick={() => setGenMode('MANUAL')}
@@ -525,29 +605,8 @@ const CourseCreator: React.FC<CourseCreatorProps> = ({ initialCourse, currentUse
                     {' 手工导入 JSON'}
                   </button>
                 </div>
-                {genMode === 'AUTO' ? (
-                  <div className="flex-1 flex flex-col justify-end">
-                    <p className="text-xs text-slate-500 mb-4 bg-blue-50 p-3 rounded border border-blue-100">
-                      系统将使用当前配置的 AI 模型分析上述教材文本并构建图谱。
-                    </p>
-                    <button
-                      onClick={handleGenerateGraph}
-                      disabled={loading || isExtracting || !inputText}
-                      className={`w-full py-3 rounded-lg flex items-center justify-center gap-2 font-semibold transition-all shadow-md ${loading ? 'bg-slate-100 text-slate-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
-                    >
-                      {loading ? (
-                        <>
-                          <Loader2 size={18} className="animate-spin" />
-                          {' AI 正在分析...'}
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles size={18} />
-                          {' 一键生成预览'}
-                        </>
-                      )}
-                    </button>
-                  </div>
+                {genMode === 'TEXTBOOK' ? (
+                  <TextbookImportPanel title={title} onGraphReady={handleGraphReady} />
                 ) : (
                   <div className="flex-1 flex flex-col gap-3">
                     <div className="flex justify-between items-center">
